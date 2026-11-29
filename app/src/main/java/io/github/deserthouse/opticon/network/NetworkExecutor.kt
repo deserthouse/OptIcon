@@ -1,6 +1,8 @@
 package io.github.deserthouse.opticon.network
 
+import io.github.deserthouse.opticon.BuildConfig
 import io.github.deserthouse.opticon.engine.StorageWriteException
+import io.github.deserthouse.opticon.util.TraceLogger
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -246,21 +248,41 @@ object NetworkExecutor {
         } catch (e: Exception) {
             // 被掐断的调用以 IOException 冒出来——按取消归位，不冒充网络故障
             token?.untrack()
+            if (token?.isCancelled != true) debugFailure(url, "execute", e)
             return if (token?.isCancelled == true) DownloadOutcome.CANCELLED else DownloadOutcome.FAILED
         }
         return try {
-            if (!response.isSuccessful) return DownloadOutcome.FAILED
-            val body = response.body ?: return DownloadOutcome.FAILED
+            if (!response.isSuccessful) {
+                debugFailure(url, "HTTP ${response.code}", null)
+                return DownloadOutcome.FAILED
+            }
+            val body = response.body ?: run {
+                debugFailure(url, "no body", null)
+                return DownloadOutcome.FAILED
+            }
             writeBody(body.byteStream(), destFile, body.contentLength(), maxBytes, shouldCancel, onProgress)
         } catch (_: StorageWriteException) {
             DownloadOutcome.STORAGE
         } catch (e: Exception) {
             if (token?.isCancelled == true) return DownloadOutcome.CANCELLED
+            // 读响应体失败的 IOException 已在 writeBody 里带着已读字节数记过；这里只记其余的
+            if (e !is IOException) debugFailure(url, "write body", e)
             DownloadOutcome.FAILED
         } finally {
             response.close()
             token?.untrack()
         }
+    }
+
+    /**
+     * 下载失败的原始原因（阶段、异常类型与信息）。只在调试构建里记：设备验证套件定位「下载失败」用——
+     * 2026-11-29 整跑时本机测试源的 1.8MB 包连着三次「没下到」，日志里只有结论、没有原因，事后无法定性。
+     * 正式包不记这条，行为不变。[fetchBytesBounded] 的小文件那条本来就带着原因。
+     */
+    private fun debugFailure(target: String, stage: String, e: Exception?) {
+        if (!BuildConfig.DEBUG) return
+        val cause = e?.let { " — ${it.javaClass.name}: ${it.message}" }.orEmpty()
+        TraceLogger.w("OptIcon/Net", "download failed at $stage: $target$cause")
     }
 
     /** 打开本地输出文件的方式。单测换成写一半就失败的流——磁盘满时「写失败」这一条路径只有这样测得到（批 MT M3）。 */
@@ -283,9 +305,15 @@ object NetworkExecutor {
         return out.use { fos ->
             input.use { source ->
                 val buffer = ByteArray(8192)
-                var read: Int
                 var downloaded = 0L
-                while (source.read(buffer).also { read = it } != -1) {
+                while (true) {
+                    val read = try {
+                        source.read(buffer)
+                    } catch (e: IOException) {
+                        debugFailure(destFile.name, "read body after $downloaded of $totalBytes bytes", e)
+                        throw e
+                    }
+                    if (read == -1) break
                     if (shouldCancel?.invoke() == true) return DownloadOutcome.CANCELLED
                     downloaded += read
                     if (downloaded > maxBytes) return DownloadOutcome.TOO_LARGE
