@@ -2,7 +2,6 @@ package io.github.deserthouse.opticon.hook
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import io.github.deserthouse.opticon.engine.AnipReleaseChannel
 import io.github.deserthouse.opticon.engine.AnipSnapshotBuilder
 import io.github.deserthouse.opticon.engine.AnipSync
@@ -168,7 +167,10 @@ object HookLibSync {
         val f = File(dir(context), "$pkg.png")
         if (!f.isFile) return null
         return try {
-            BitmapFactory.decodeFile(f.absolutePath) ?: run { f.delete(); null }
+            // 两遍解码，长边不超过 DecodeBudget.HOOK_MAX_SIDE：与镜像路径上的解码点一致。
+            // 规则库里的位图只有字节上限，尺寸异常大的直接解码抛 OutOfMemoryError，下面的 catch 接不住（对抗自查，2026-11-29）
+            io.github.deserthouse.opticon.engine.DecodeBudget.decode(f, io.github.deserthouse.opticon.engine.DecodeBudget.HOOK_MAX_SIDE)
+                ?: run { f.delete(); null }
         } catch (_: Exception) { null }
     }
 

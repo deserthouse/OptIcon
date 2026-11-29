@@ -2,7 +2,6 @@ package io.github.deserthouse.opticon.engine
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.LruCache
 import org.json.JSONArray
@@ -129,9 +128,10 @@ object IconLibEngine {
             val file = File(dir, "$packageName.png")
             if (!file.exists()) return@read null
 
+            // 两遍解码，长边不超过 DecodeBudget.LOOKUP_MAX_SIDE：规则库里的位图只有字节上限，
+            // 尺寸异常大的直接解码会抛 OutOfMemoryError，下面的 catch 接不住（对抗自查，2026-11-29）
             try {
-                val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
-                val bitmap = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return@read null
+                val bitmap = DecodeBudget.decode(file, DecodeBudget.LOOKUP_MAX_SIDE) ?: return@read null
                 l1Cache?.put(packageName, bitmap)
                 bitmap
             } catch (e: Exception) {
