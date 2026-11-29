@@ -153,6 +153,22 @@ OptIcon 申请 `QUERY_ALL_PACKAGES`（查询全部应用）权限。**该权限�
 - 通知图标规则资源来自 [ANIP](https://github.com/BetterAndroid/android-notification-icon-project)（前 ANIA）：ANIA 时期以 AGPL-3.0 授权，现 ANIP 以 Apache-2.0 授权；均以运行时下载方式使用，不内置分发
 - PICP 图标资产按需下载供用户个人使用，不重分发（详见其仓库说明）
 
+### 第三方开源组件
+
+安装包（APK）里带有以下开源组件，版权归各自的作者所有，均以 [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) 授权。清单取自正式构建的运行时依赖，每个模块都核对过它的 POM 声明或包内许可文件；这里按项目归并：
+
+| 组件 | 用途 | 项目 |
+|---|---|---|
+| AndroidX / Jetpack Compose（Material 3、Navigation、Lifecycle、Activity、AppCompat、Core 等） | 界面与基础组件 | [developer.android.com/jetpack](https://developer.android.com/jetpack) |
+| Kotlin 标准库、协程库与序列化库 | 语言运行时、异步与数据解析 | [kotlinlang.org](https://kotlinlang.org)、[github.com/Kotlin/kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines) |
+| OkHttp / Okio | 网络请求 | [square.github.io/okhttp](https://square.github.io/okhttp/) |
+| Coil | 图片加载 | [coil-kt.github.io/coil](https://coil-kt.github.io/coil/) |
+| AndroidSVG | 渲染规则库里的 SVG 图标 | [BigBadaboom/androidsvg](https://github.com/BigBadaboom/androidsvg) |
+| Accompanist | Compose 里显示 Drawable | [google/accompanist](https://github.com/google/accompanist) |
+| Guava（listenablefuture）、JetBrains Annotations、JSpecify | 依赖库带入的并发工具与注解 | [google/guava](https://github.com/google/guava)、[JetBrains/java-annotations](https://github.com/JetBrains/java-annotations)、[jspecify/jspecify](https://github.com/jspecify/jspecify) |
+
+编译期还引用了 [libxposed API](https://github.com/libxposed/api)（Apache-2.0）：它由 LSPosed 在运行时提供，不随安装包分发。
+
 ---
 
 <div align="center">
