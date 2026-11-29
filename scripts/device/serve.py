@@ -13,6 +13,9 @@
   /anip-archive.zip        同一份内容换成整库 zipball 的目录约定（{根}icons/<类别>/…）——官方包核对不上时
                            退回的兜底归档（d12）。调试包经偏好键 e2e_anip_archive_url 把兜底地址指到这里；
                            真实上游的整库会跟着上游变，已知答案会漂，所以不由它兜底
+  /anip-deep.zip            同一份包，只把 app 类别的清单换成嵌套 20 万层的 JSON——d16 后半个用它验证「恶意归档被拒绝、
+                           应用不崩」。清单地址另指到测试源上不存在的路径，让同步走兜底归档这一条路
+  /anip-deep.json           嵌套 3 万层的发布通道清单——d16 前半个用它验证「官方通道拒收它、退回整库后照常同步」
 
 payloads/mode.txt 的内容是 badsha 时，清单里的 sha256 故意对不上（验证核对失败后退回整库）；其余时候正确。
 每个请求都写一行到标准错误（run_suite.sh 把它落到 server.log，用来数请求）。
@@ -109,6 +112,25 @@ def build_anip_archive(path, real):
             dst.writestr("anip-archive/icons/%s/%s" % (category, rest), src.read(item))
 
 
+DEEP_DEPTH = 200000   # 恶意清单的嵌套层数：递归下降的解析器按这个深度递归，栈必被打穿
+DEEP_RELEASE_DEPTH = 30000   # 发布通道清单的嵌套层数：清单上限 64KB，6 万个括号刚好放得下
+
+
+def build_anip_deep(path, real):
+    """官方资源包，只把 app 类别的清单换成一个嵌套极深的 JSON（d16 后半，盲审 BU-08 的设备验证）。
+    清单本身合法（一个键，值是 20 万层嵌套的数组），大小在 4MB 上限之内——只能靠「解析时栈被打穿」这条路径拒绝。"""
+    deep = b"[" * DEEP_DEPTH + b"]" * DEEP_DEPTH
+    with zipfile.ZipFile(io.BytesIO(real)) as src, zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as dst:
+        for item in src.infolist():
+            data = b'{"com.a.deep": ' + deep + b"}" if item.filename == "app/manifest.json" else src.read(item.filename)
+            dst.writestr(item.filename, data)
+
+
+def deep_release_manifest():
+    """嵌套极深的发布通道清单（d16 前半）：合法的 JSON 对象，其中一个值是嵌套 3 万层的数组。"""
+    return b'{"schemaVersion": 1, "junk": ' + b"[" * DEEP_RELEASE_DEPTH + b"]" * DEEP_RELEASE_DEPTH + b"}"
+
+
 def release_manifest():
     """官方发布通道的清单。badsha 模式下哈希故意对不上。"""
     name = "anip-bundle-%s.zip" % LOCAL_TAG
@@ -154,6 +176,7 @@ def make_payloads():
         f.write(real)
     build_anip_extra(os.path.join(PAYLOADS, "anip-extra.zip"), real)
     build_anip_archive(os.path.join(PAYLOADS, "anip-archive.zip"), real)
+    build_anip_deep(os.path.join(PAYLOADS, "anip-deep.zip"), real)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -162,6 +185,9 @@ class Handler(BaseHTTPRequestHandler):
         ctype = "application/octet-stream"
         if name == "anip-release.json":
             data = release_manifest()
+            ctype = "application/json"
+        elif name == "anip-deep.json":
+            data = deep_release_manifest()
             ctype = "application/json"
         elif name in FILES:
             data = FILES[name]

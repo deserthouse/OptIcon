@@ -76,6 +76,12 @@ PY
   done
   return 1
 }
+tap_auto_update() {  # 「Auto lib update (background)」这一行在设置页下方，页面停在顶部时不在屏幕上：
+                     # 不在屏幕上就先滚到它所在的分区再点（2026-11-29 d14 首次上设备时漏了这一步，后面全落空）
+  dump && node_xy "Auto lib update (background)" >/dev/null 2>&1 || goto_picp >/dev/null \
+    || { log "没找到「Auto lib update (background)」这一行"; return 1; }
+  tap_node "Auto lib update (background)"
+}
 
 # ═══════════════ 场景 ═══════════════
 
@@ -177,6 +183,16 @@ d5() {  # 上游撤销在通知读取的两条通道上生效（需要外网）
   python "$DIR/mkprefs.py" "$OUT/backup/optcon_prefs.xml" "$OUT/p-d5.xml" \
     'custom_sub_sources=[]' custom_sources_formats_migrated=1 picp_size_confirmed=true "method_enabled_$D5_CUSTOM=true" >/dev/null
   prefs_inject "$OUT/p-d5.xml"
+  # 起点先对齐到当前上游（2026-11-29 整跑实证）：上一轮中途被打断时（d10b 的收尾没跑到），规则库里留着套件自己的
+  # 测试包，下面同步时它们会和植入的两个包一起被撤销，「2 个撤销」就对不上。先同步一次，把规则库弄成当前上游的干净快照。
+  clear_logs
+  rule_sync || { check "D5 起点对齐：打开设置页并找到同步按钮" false; return; }
+  local st0; st0=$(rule_wait 300)
+  note "D5 起点对齐的状态行" "$st0"
+  case "$st0" in *"ANIP synced"*|*"already up to date"*|*"Already up to date"*) ;; *) check "D5 起点对齐：规则库同步到当前上游" false; save_logs d5-align-failed; return;; esac
+  check "D5 起点对齐：规则库同步到当前上游" true
+  check "D5 起点对齐：收尾完成" wait_hook "rule sync follow-up" 150
+  sleep 2   # 收尾的日志之后才写撤销清单与版本戳
   python - "$OUT/suite-src.png" <<'PY'
 import sys
 from PIL import Image
@@ -287,6 +303,16 @@ d6b() {  # 锁屏密码变体：重启后解锁前不工作、解锁后自行恢
   as reboot; S=""; sleep 25
   local i; for i in $(seq 1 40); do S=$(find_serial) || { sleep 5; continue; }; [ "$(as getprop sys.boot_completed | tr -d '\r')" = "1" ] && break; sleep 5; done
   require_avd
+  # 开机没完成就当场判失败并终止：下面的「解锁前没有同步」在没开起来的设备上会凭空通过。
+  # 2026-11-29：无窗口 + swiftshader 的实例设了密码就开不了机（system_server 起来了、系统界面一直没起来），
+  # 那一轮 d6b 的前提检查全是空过的，真正的卡点在后面的「留现场」。整跑要带窗口启动。
+  if [ "$(as getprop sys.boot_completed | tr -d '\r')" = "1" ]; then
+    check "D6b 重启后开机完成" true
+  else
+    device_diag "d6b-boot"
+    check "D6b 重启后开机完成（200 秒内）" false
+    DEVICE_DEAD=1; return   # 后面的场景不跑（主循环看 DEVICE_DEAD）；不置 SCENARIO_DONE，报告里记「中途返回」
+  fi
   sleep 100   # 锁屏状态：超过开机宽限期与一个巡检周期
   check "D6b 解锁前没有同步" not hook_synced
   check "D6b 解锁前 hook 没能建立共享目录观察者" not hook_has "FileObserver established"
@@ -386,6 +412,11 @@ d8() {  # 视觉项的采集与几何断言（2.0 倍字体、贴底软键盘、
   as cmd uimode night yes; sleep 2
   check "D8 深色模式下对话框底板不透明（不是过渡帧）" shot_dialog d8-06-dark
   check "D8 深色模式下对话框仍在" node_xy "Edit Source"
+  # 字体缩放与深色模式在这里就还原，不等整轮结束：后面的场景靠界面树定位状态行，要在默认字体下跑。
+  # 2026-11-29 整跑实证：2.0 倍字体留到 d10，状态行折成四行，整行读不到，白等到超时。
+  as settings put system font_scale "${FONT0:-1.0}"; as cmd uimode night "${NIGHT0:-no}"; sleep 2
+  check_eq "D8 收尾：字体缩放回到开始前的值" "$(as settings get system font_scale | tr -d '\r')" "${FONT0:-1.0}"
+  check_eq "D8 收尾：深色模式回到开始前的值" "$(as cmd uimode night | tr -d '\r' | awk '{print $NF}')" "${NIGHT0:-no}"
   SCENARIO_DONE=1
 }
 
@@ -651,30 +682,31 @@ d14() {  # 总开关关 + 自动更新开（批 MT M5）：总开关关着时自
   check "D14 关总开关先弹确认" wait_node "Turn off master switch?" 0 10
   tap_node "Turn off"; sleep 3
   check_eq "D14 总开关已关（共享文件）" "$(shared_flag master_switch.opticon)" false
-  # 用开关的切换把循环叫醒几轮（事件触发）：总开关关着，这些轮都不该同步
-  tap_node "Auto lib update (background)"
+  # 用开关的切换把循环叫醒几轮（事件触发）：总开关关着，这些轮都不该同步。这一行在页面下方，tap_auto_update 会先滚到它
+  tap_auto_update
   check "D14 hook 读到自动更新为开" wait_hook "auto lib update is now on" 30
-  tap_node "Auto lib update (background)"
+  tap_auto_update
   check "D14 hook 读到自动更新为关" wait_hook "auto lib update is now off" 30
-  tap_node "Auto lib update (background)"
+  tap_auto_update
   check "D14 hook 再次读到开（循环活着，被事件叫醒）" wait_hook "auto lib update is now on" 30
   sleep 90
   save_logs d14-master-off
   check "D14 总开关关着时 hook 不自同步（被事件叫醒之后 90 秒内）" not hook_synced
   check_eq "D14 自动更新的共享文件为开（开关本身是生效的）" "$(shared_flag auto_lib_update.opticon)" true
-  # 总开关重新打开：再给一个事件，自同步照常进行
+  # 总开关重新打开：再给一个事件，自同步照常进行。总开关在页面顶部——上一步为了点自动更新滚下去了，先回到顶部
   clear_logs
+  open_settings || { check "D14 重新打开设置页（回到顶部）" false; return; }
   tap_node "Master Switch"; sleep 3
   check_eq "D14 总开关重新打开" "$(shared_flag master_switch.opticon)" true
-  tap_node "Auto lib update (background)"
+  tap_auto_update
   check "D14 hook 读到关" wait_hook "auto lib update is now off" 30
-  tap_node "Auto lib update (background)"
+  tap_auto_update
   check "D14 hook 读到开" wait_hook "auto lib update is now on" 30
   check "D14 总开关打开后自同步恢复" wait_hook "self-sync ok" 150
   note "D14 恢复后的同步结果" "$(hook_logs | grep -m1 "self-sync" | sed 's/^.*self-sync //')"
   save_logs d14-master-on
   shot d14-01-after
-  tap_node "Auto lib update (background)"; sleep 3
+  tap_auto_update; sleep 3
   check_eq "D14 收尾：自动更新为关" "$(shared_flag auto_lib_update.opticon)" false
   SCENARIO_DONE=1
 }
@@ -703,10 +735,56 @@ d15() {  # 内置应用图标源（完美图标补全计划）从同步入口做
   fi
   check "D15 内置源真实同步成功（状态行带包数与图标数）" true
   check "D15 包数与图标数都不是 0" test "$pkgs" -gt 0 -a "$icons" -gt 0
-  check "D15 日志：同步之后加载了图标库索引" hook_has "PICP index source:"
-  note "D15 图标库索引日志" "$(hook_logs | grep -m1 'PICP index source:' | sed 's/^.*PICP index source: //')"
+  # 状态行说得对不对，以磁盘为准：索引随图标目录一起切换进来（icons/index.txt），包数应当与状态行一致。
+  # 「N icons cached」是已安装应用里在索引中有图标的个数，不是落盘的 PNG 数，所以不对 PNG 计数。
+  # 引擎在同步成功时不打日志（「PICP index source」只在读取路径、且索引不在规范位置时才打），所以不拿日志当证据；
+  # PicpEngine 在同步路径上只打警告，一条都没有才算干净。
+  check "D15 图标库索引随同步落盘（icons/index.txt）" su_ "test -s $P/files/picp/icons/index.txt"
+  # 按非空行数：索引末行没有换行符，wc -l 会少算一个（2026-11-29 实测：wc -l 1963、非空行 1964，与状态行一致）
+  check_eq "D15 索引里的包数 = 状态行里的包数" "$(su_ "grep -c . $P/files/picp/icons/index.txt" | tr -d '\r ')" "$pkgs"
+  check "D15 同步过程引擎没有报警告" not picp_warned
+  note "D15 已安装应用数（设备上）" "$(as pm list packages -3 | tr -d '\r' | wc -l)"
   note "D15 图标库目录" "$(picp_ls | tr '\n' ';')"
   save_logs d15
+  SCENARIO_DONE=1
+}
+
+d16() {  # 恶意输入的两条路径（盲审 BU-08 的设备验证；别名链深度与条目数上限是纯逻辑，只有 JVM 单测）。
+         # 这两条在单测里验证不了：JVM 上的 JSON 参考实现自己会把栈溢出转成解析异常，守卫有没有都一样。
+         # 前半：发布通道的清单本身嵌套极深 → 官方通道用不了、退回整库（本机测试源的整库布局包），同步照常成功。
+         # 后半：类别清单嵌套极深（在归档里）→ 这一份归档被拒绝、同步如实失败、现有规则库不动、应用不崩。
+  # —— 前半 ——
+  anip_prefs d16 "e2e_anip_manifest_url=http://127.0.0.1:$PORT/anip-deep.json" "e2e_anip_archive_url=http://127.0.0.1:$PORT/anip-archive.zip"
+  local mark; mark=$(server_mark)
+  clear_logs
+  rule_sync || { check "D16 打开设置页并找到规则库的同步按钮" false; return; }
+  local st; st=$(rule_wait)
+  note "D16 发布清单嵌套极深时的状态行" "$st"
+  case "$st" in *"ANIP synced"*) check "D16 发布清单嵌套极深：官方通道用不了，退回整库后同步成功" true;; *) check "D16 发布清单嵌套极深：官方通道用不了，退回整库后同步成功" false; save_logs d16-manifest-failed; return;; esac
+  check "D16 日志：官方通道拒收了嵌套极深的清单、退回整库" hook_has "ANIP release channel unavailable"
+  note "D16 发布清单被拒的原因" "$(hook_logs | grep -m1 'ANIP release channel unavailable' | sed 's/^.*ANIP release channel unavailable //')"
+  check_eq "D16 嵌套极深的清单只取了一次" "$(server_count "$mark" /anip-deep.json)" 1
+  check "D16 应用没有崩溃、仍在运行" as pidof "$PKG"
+  save_logs d16-manifest
+  # —— 后半 ——
+  anip_prefs d16 "e2e_anip_manifest_url=http://127.0.0.1:$PORT/no-such-manifest.json" "e2e_anip_archive_url=http://127.0.0.1:$PORT/anip-deep.zip"
+  local h0; h0=$(rule_hash)
+  mark=$(server_mark)
+  clear_logs
+  rule_sync || { check "D16 后半：打开设置页并找到规则库的同步按钮" false; return; }
+  st=$(rule_wait)
+  note "D16 同步恶意归档的状态行" "$st"
+  shot d16-01-after
+  case "$st" in *"Invalid data"*) check "D16 嵌套极深的类别清单被拒绝，状态行如实报「数据无效」" true;; *) check "D16 嵌套极深的类别清单被拒绝，状态行如实报「数据无效」" false; save_logs d16-failed; return;; esac
+  check "D16 日志：官方通道用不了、退回整库" hook_has "falling back to the branch archive"
+  check "D16 日志：归档在解析类别清单时被拒绝" hook_has "ANIP snapshot rejected (manifest app unparsable"
+  note "D16 归档被拒的原因" "$(hook_logs | grep -m1 'ANIP snapshot rejected' | sed 's/^.*ANIP snapshot rejected //')"
+  check_eq "D16 恶意归档只取了一次" "$(server_count "$mark" /anip-deep.zip)" 1
+  check "D16 现有规则库一个字节都没动" test "$(rule_hash)" = "$h0"
+  check "D16 应用没有崩溃、仍在运行（后半）" as pidof "$PKG"
+  check "D16 无暂存与归档残留" not rule_residue
+  save_logs d16
+  anip_restore "D16"
   SCENARIO_DONE=1
 }
 
@@ -866,7 +944,7 @@ want() {  # 场景是否要跑
 CLEANED=0
 if ! setup; then log "准备阶段失败，终止"; trap on_exit EXIT; restore; exit 1; fi
 trap on_exit EXIT
-for s in d1 d2 d3 d4 d5 d6 d6b d7 d8 d9 d10 d10b d11 d12 d13 d14 d15; do
+for s in d1 d2 d3 d4 d5 d6 d6b d7 d8 d9 d10 d10b d11 d12 d13 d14 d15 d16; do
   want "$s" || continue
   if [ "$DEVICE_DEAD" = "1" ]; then log "设备已经不接收点击，$s 不跑了"; continue; fi
   h=$(host_load); r="${h#*,}"

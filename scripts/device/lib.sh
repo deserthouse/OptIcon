@@ -275,14 +275,20 @@ device_diag() {  # device_diag 标签：设备状态不对时留现场，报告�
   local d="$OUT/diag-$1" i=0
   while [ -e "$d" ]; do i=$((i+1)); d="$OUT/diag-$1-$i"; done
   mkdir -p "$d"
-  as dumpsys input > "$d/input.txt" 2>&1 &
-  as dumpsys window > "$d/window.txt" 2>&1 &
-  as dumpsys power > "$d/power.txt" 2>&1 &
-  as dumpsys activity activities > "$d/activities.txt" 2>&1 &
-  as dumpsys dropbox > "$d/dropbox.txt" 2>&1 &
-  adb -s "$S" logcat -d -b all -v time -t 4000 > "$d/logcat.txt" 2>&1 &
-  ( adb -s "$S" exec-out screencap -p > "$d/screen.png" 2>/dev/null ) &
+  # 取证也有时限：2026-11-29 设了密码没开起来的半启动实例上，这里的采集有一条永远不返回（黑屏时等一个
+  # 不会来的画面），整轮在「留现场」这一步挂了 73 分钟，直到外面的总超时。到点就放弃那一份，还原照常。
+  local t="${DIAG_TIMEOUT:-60}"
+  # timeout 是外部程序，调不了 as() 这个 shell 函数，这里直接写 adb；也别写成 `timeout N env …`——本机 PATH 上
+  # 的 env 不是 coreutils 的那个，包一层之后 adb 的输出全没了（2026-11-29 离线自检抓到）
+  MSYS_NO_PATHCONV=1 timeout "$t" adb -s "$S" shell dumpsys input > "$d/input.txt" 2>&1 &
+  MSYS_NO_PATHCONV=1 timeout "$t" adb -s "$S" shell dumpsys window > "$d/window.txt" 2>&1 &
+  MSYS_NO_PATHCONV=1 timeout "$t" adb -s "$S" shell dumpsys power > "$d/power.txt" 2>&1 &
+  MSYS_NO_PATHCONV=1 timeout "$t" adb -s "$S" shell dumpsys activity activities > "$d/activities.txt" 2>&1 &
+  MSYS_NO_PATHCONV=1 timeout "$t" adb -s "$S" shell dumpsys dropbox > "$d/dropbox.txt" 2>&1 &
+  timeout "$t" adb -s "$S" logcat -d -b all -v time -t 4000 > "$d/logcat.txt" 2>&1 &
+  ( timeout "$t" adb -s "$S" exec-out screencap -p > "$d/screen.png" 2>/dev/null ) &
   wait
+  for f in input window power activities dropbox logcat; do [ -s "$d/$f.txt" ] || log "现场 $f.txt 没采到（$t 秒内没有返回）"; done
   note "设备现场（$1）" "$(basename "$d")/：$(grep -m1 'mCurrentFocus=' "$d/window.txt" | tr -d '\r' | tr -s ' ')；锁屏 $(grep -m1 -A1 'KeyguardServiceDelegate' "$d/window.txt" | tr -d '\r' | sed -n 2p | tr -d ' ')"
   log "设备现场已留在 $d"
 }
@@ -356,7 +362,7 @@ shared_flag()   { as cat "$SHARED/$1" 2>/dev/null | tr -d '\r'; }
 picp_hash()     { su_ "cd $P/files/picp/icons 2>/dev/null && sha256sum * | sha256sum" | tr -d '\r' | cut -c1-64; }
 picp_ls()       { su_ "ls -la $P/files/picp/" | tr -d '\r'; }
 picp_residue()  { picp_ls | grep -q "staging\|\.zip"; }
-hook_logs()     { adb -s "$S" logcat -d -s OptIcon/NotifHook:V OptIcon/HookLibSync:V OptIcon/SettingsVM:V OptIcon/AnipSync:V OptIcon/PicpEngine:V OptIcon/IconLibEngine:V OptIcon/AppListVM:V OptIcon/E2E:V 2>/dev/null | tr -d '\r'; }
+hook_logs()     { adb -s "$S" logcat -d -s OptIcon/NotifHook:V OptIcon/HookLibSync:V OptIcon/SettingsVM:V OptIcon/AnipSync:V OptIcon/PicpEngine:V OptIcon/IconLibEngine:V OptIcon/AppListVM:V OptIcon/E2E:V OptIcon/Net:V 2>/dev/null | tr -d '\r'; }
 hook_has()      { hook_logs | grep -q -- "$1"; }
 wait_hook() {   # wait_hook 词 [超时秒]：等日志出现某词
   local left=$(( ${2:-90} )); while [ "$left" -gt 0 ]; do hook_has "$1" && return 0; sleep 3; left=$((left-3)); done; return 1
@@ -409,6 +415,8 @@ grep_has() { printf '%s\n' "$1" | grep -q -- "$2"; }   # grep_has 文本 基本�
 # hook_synced：日志里有一次真正跑过的自同步（不论结果）。批 UP 之后「同步过、上游没变」的日志不带 ingested，
 # 所以「没有同步过」的检查不能只看 ingested。
 hook_synced() { hook_logs | grep -q -e "self-sync ok" -e "self-sync failed" -e "rule icons into hook-local cache" -e "nothing to sync"; }
+# picp_warned：应用图标库的引擎在日志里说过话。它在同步路径上只打警告（成功是静默的），所以有一条就不干净。
+picp_warned() { hook_logs | grep -q "OptIcon/PicpEngine"; }
 
 # ── 本机测试源的请求计数 ──
 # server.log 每个请求一行。server_mark 记下当前行数；server_count 标记 路径 → 两个标记之间该路径的请求数。
