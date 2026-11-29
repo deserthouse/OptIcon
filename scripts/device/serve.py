@@ -1,4 +1,5 @@
-"""设备验证套件用的本机 HTTP 源（run_suite.sh 启动，用完即停）。模拟器经 http://10.0.2.2:<port>/ 访问。
+"""设备验证套件用的本机 HTTP 源（run_suite.sh 启动，用完即停）。只监听 127.0.0.1；模拟器带着全局代理，
+应用访问 http://127.0.0.1:<port>/ 的请求经代理落回宿主的回环地址（见同目录 README 的「本机测试源」）。
 
 端点：
   /plain.txt        纯文本（代理返回错误页的形态）
@@ -233,7 +234,7 @@ def main():
     assert FILES["truncated.zip"] == cut_at_entry_boundary(full)
     assert len(FILES["truncated-mid.zip"]) == len(full) // 2
     sys.stderr.write("payloads: %s\n" % {k: len(v) for k, v in sorted(FILES.items())})
-    sys.stderr.write("serving on http://127.0.0.1:%d/ (emulator: http://10.0.2.2:%d/)\n" % (port, port))
+    sys.stderr.write("serving on http://127.0.0.1:%d/ (emulator apps reach it through the emulator's global proxy)\n" % port)
     sys.stderr.flush()
     srv.serve_forever()
 
