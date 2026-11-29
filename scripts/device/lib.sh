@@ -93,12 +93,32 @@ host_loaded() {  # host_load 的输出 → CPU ≥ 60% 时退出码 0；读不�
   [[ "$1" =~ ^[0-9]+, ]] || return 1
   [ "${1%%,*}" -ge "${HOST_CPU_MAX:-60}" ]
 }
-host_busy() {  # 连续三次采样（间隔 10 秒）都过高才算——别的实例开机、杀毒扫描这类瞬时尖峰不算；退出码 0 = 宿主机忙
-  local i
+# 游戏按进程名判，不看 CPU——加载、读条、暂停的间隙 CPU 会掉下来。
+# 2026-11-30 凌晨：Company of Heroes 3 占着六七个核、总 CPU 30%~50%，这道只看 CPU 的闸没拦住，
+# 整跑是在游戏运行期间跑的（虚拟机被抢，结果的可信度打折，也拖累游戏）。
+# Steam 覆盖层挂着的目标进程也算：新出的游戏不用等这里更新名单。
+GAME_NAMES="${GAME_NAMES:-EscapeFromTarkov|BattleNations|RelicCoH3|Modern Warships}"
+game_running() {  # 输出在跑的游戏进程名（一行）；没有则无输出、退出码 1
+  local names
+  names=$(tasklist //FO CSV //NH 2>/dev/null | tr -d '\r' | awk -F'","' '{print $1}' | tr -d '"' \
+    | grep -i -E "^(${GAME_NAMES})\.exe$" | head -1)
+  [ -n "$names" ] && { echo "$names"; return 0; }
+  powershell -NoProfile -Command "foreach (\$o in (Get-CimInstance Win32_Process -Filter \"Name='gameoverlayui64.exe'\")) { if (\$o.CommandLine -match '-pid (\d+)') { \$t = Get-CimInstance Win32_Process -Filter ('ProcessId=' + \$Matches[1]); if (\$t) { \$t.Name } } }" 2>/dev/null \
+    | tr -d '\r' | grep -m1 . && return 0
+  return 1
+}
+HOST_BUSY_WHY=""
+host_busy() {  # 退出码 0 = 宿主机忙，原因写进 HOST_BUSY_WHY。先看游戏进程（有就算）；再连续三次采样（间隔 10 秒）
+  local i h game              # CPU 都过高才算——别的实例开机、杀毒扫描这类瞬时尖峰不算
+  HOST_BUSY_WHY=""
+  game=$(game_running)
+  if [ -n "$game" ]; then HOST_BUSY_WHY="宿主机上有游戏进程（$game）"; return 0; fi
   for i in 1 2 3; do
-    host_loaded "$(host_load)" || return 1
+    h=$(host_load)
+    host_loaded "$h" || return 1
     [ "$i" = "3" ] || sleep 10
   done
+  HOST_BUSY_WHY="CPU 连续三次采样都不低于 ${HOST_CPU_MAX:-60}%（最后一次 ${h%%,*}%）"
   return 0
 }
 
@@ -162,14 +182,17 @@ shot() {
   dump && cp "$OUT/_ui.xml" "$OUT/$1.xml"   # 界面树在截图之后现取，两者对应同一画面
 }
 # shot_dialog 名称：截对话框，并等到它的底板不透明为止（切换深色模式、旋转之后系统有过渡动画，
-# 过早截图会截到底板透明的过渡帧）。最多 4 轮；仍不透明返回非零——由调用方决定要不要记成检查点。
-# 退出码 0 = 截到的是稳定的画面。
+# 过早截图会截到底板透明的过渡帧）。最多 6 轮；仍不透明返回非零——由调用方决定要不要记成检查点。
+# 退出码 0 = 截到的是稳定的画面；3 = 等完所有轮数都没截到像样的图（采集侧的问题）；1 = 图是好的但底板不透明。
 shot_dialog() {
   local i size
-  for i in 1 2 3 4; do
+  for i in 1 2 3 4 5 6; do
     adb -s "$S" exec-out screencap -p > "$OUT/$1.png"
     size=$(wc -c < "$OUT/$1.png")
-    [ "$size" -ge 20000 ] || { log "截图损坏（$size 字节）：$1 —— 是采集侧的问题，不是界面问题"; return 3; }
+    # 小文件有两种，分不出来：采集真坏了（几十字节），或者过渡帧——旋转中的一屏黑也是小文件。
+    # 先按「还没稳定」接着等，轮数用完还是小文件才算采集损坏。
+    # 2026-11-30 整跑：转到横屏 2 秒后截到的还是 1080×2400 的黑屏，原先在这里直接判失败；等一下就是正常的画面。
+    if [ "$size" -lt 20000 ]; then sleep 2; continue; fi
     dump
     if python "$DIR/opaque.py" "$OUT/$1.png" "$OUT/_ui.xml" >> "$OUT/debug.log" 2>&1; then
       cp "$OUT/_ui.xml" "$OUT/$1.xml"
@@ -178,6 +201,11 @@ shot_dialog() {
     fi
     sleep 2
   done
+  size=$(wc -c < "$OUT/$1.png")
+  if [ "$size" -lt 20000 ]; then
+    log "截图损坏（$size 字节）：$1 —— 等了 $i 轮都是这样，是采集侧的问题，不是界面问题"
+    return 3
+  fi
   cp "$OUT/_ui.xml" "$OUT/$1.xml"
   note "截图 $1" "$(python "$DIR/opaque.py" "$OUT/$1.png" "$OUT/_ui.xml" 2>&1 | tail -1)"
   return 1

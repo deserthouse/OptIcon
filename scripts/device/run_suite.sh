@@ -797,8 +797,8 @@ setup() {
   local h r; h=$(host_load); r="${h#*,}"
   note "环境：宿主机负载（开始时）" "CPU ${h%%,*}%，提交率 ${r%%,*}%，硬缺页 ${r#*,} 每秒"
   if [ "${SUITE_ALLOW_LOADED_HOST:-0}" != "1" ]; then
-    check "宿主机负载不高（CPU 持续低于 60%；连续三次采样）" not host_busy \
-      || { log "宿主机负载过高，不跑。等宿主空闲再试；确要跑设 SUITE_ALLOW_LOADED_HOST=1"; return 1; }
+    check "宿主机空闲（没有游戏进程；CPU 连续三次采样都低于 60%）" not host_busy \
+      || { log "$HOST_BUSY_WHY，不跑。等宿主空闲再试；确要跑设 SUITE_ALLOW_LOADED_HOST=1"; return 1; }
   fi
   check "被测包已安装" as pm path "$PKG"
   # hook 在不在，不能靠日志里翻「安装」那一行——系统界面进程启动几分钟后它就被刷掉了。
@@ -948,10 +948,10 @@ for s in d1 d2 d3 d4 d5 d6 d6b d7 d8 d9 d10 d10b d11 d12 d13 d14 d15 d16; do
   want "$s" || continue
   if [ "$DEVICE_DEAD" = "1" ]; then log "设备已经不接收点击，$s 不跑了"; continue; fi
   h=$(host_load); r="${h#*,}"
-  if [ "${SUITE_ALLOW_LOADED_HOST:-0}" != "1" ] && host_busy; then   # 跑到一半宿主机忙起来也得停
-    note "宿主机负载（$s 之前）" "CPU ${h%%,*}%，提交率 ${r%%,*}%，硬缺页 ${r#*,} 每秒"
-    check "宿主机负载不高（$s 之前）" false
-    log "宿主机负载过高，终止。等宿主空闲再跑"
+  if [ "${SUITE_ALLOW_LOADED_HOST:-0}" != "1" ] && host_busy; then   # 跑到一半宿主机忙起来（或开了游戏）也得停
+    note "宿主机负载（$s 之前）" "$HOST_BUSY_WHY；CPU ${h%%,*}%，提交率 ${r%%,*}%，硬缺页 ${r#*,} 每秒"
+    check "宿主机空闲（$s 之前：没有游戏进程，CPU 连续三次采样都低于 60%）" false
+    log "$HOST_BUSY_WHY，终止。等宿主空闲再跑"
     break
   fi
   # 设备已经不接收点击时后面的场景跑了也白跑（场景里有的导航跑在子 shell 里，DEVICE_DEAD 传不回来，所以在这里再看一眼）

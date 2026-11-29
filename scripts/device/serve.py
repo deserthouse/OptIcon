@@ -180,7 +180,35 @@ def make_payloads():
     build_anip_deep(os.path.join(PAYLOADS, "anip-deep.zip"), real)
 
 
+# ── 发送节奏（2026-11-30 实测） ──
+# 每块 8KB、块间隔 2ms。一次发完或大块连发时，「模拟器网络 ↔ 本机代理」这一段会丢字节：丢失点几乎都在 1440 字节的
+# 边界上，1.8MB 的包少十来个字节，应用如实报「下载失败」（调试包的诊断日志：read body after 1756012 of 1756020 bytes）。
+# 从宿主机经同一个代理取 20 次都对；从模拟器取真实上游也对（数据从远端慢慢来）——只有本机源瞬间灌进代理的大块数据触发。
+# 8KB 一块、间隔 1ms 取了 13 次全部完整；16KB 一块 10 次里坏 3 次。1.8MB 按 8KB / 2ms 发约半秒。探针：tests/up-work/trunc_probe2.sh
+PACE_CHUNK = 8192
+PACE_SLEEP = 0.002
+
+
+def send(handler, data):
+    """按 [PACE_CHUNK] 分块发，块之间停 [PACE_SLEEP]。小文件一次发完。"""
+    if len(data) <= PACE_CHUNK:
+        handler.wfile.write(data)
+        return
+    for i in range(0, len(data), PACE_CHUNK):
+        handler.wfile.write(data[i:i + PACE_CHUNK])
+        handler.wfile.flush()
+        time.sleep(PACE_SLEEP)
+
+
 class Handler(BaseHTTPRequestHandler):
+    # HTTP/1.1 长连接：发完响应不主动关连接，空闲 30 秒后才关。
+    # 原先是 HTTP/1.0「发完即关」，在「模拟器网络 ↔ 本机代理 ↔ 本机源」这条链路上偶发丢掉响应末尾的几个字节
+    # （2026-11-30 整跑的诊断日志：download failed at read body after 1756013 of 1756020 bytes），
+    # 应用如实报「下载失败」，整跑跟着失败。长连接下响应体按 Content-Length 收尾，不依赖对端关连接的时序；
+    # 服务端关空闲连接时没有响应在路上，丢不了东西。
+    protocol_version = "HTTP/1.1"
+    timeout = 30
+
     def do_GET(self):
         name = self.path.lstrip("/")
         ctype = "application/octet-stream"
@@ -207,7 +235,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.flush()
                     time.sleep(0.2)
             else:
-                self.wfile.write(data)
+                send(self, data)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             sys.stderr.write("client disconnected: %s\n" % name)
         self.wfile.flush()
