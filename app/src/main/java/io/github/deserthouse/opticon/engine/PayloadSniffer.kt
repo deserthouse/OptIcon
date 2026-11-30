@@ -74,7 +74,7 @@ object PayloadSniffer {
  * 顶层数组或对象，前后只允许空白（含 UTF-8 BOM）；字符串、数字、字面量按 JSON 文本（RFC 8259）的写法。
  */
 internal object JsonShape {
-    private const val BOM = "﻿"
+    private const val BOM = "\uFEFF"
 
     fun isJson(bytes: ByteArray): Boolean {
         val text = String(bytes, Charsets.UTF_8)

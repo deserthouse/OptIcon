@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.core.net.toUri
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -442,7 +443,7 @@ internal fun SourceSection(
                             if (builtinLink != null) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.source_project_page)) },
-                                    onClick = { rowMenuOpen = false; ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(builtinLink))) }
+                                    onClick = { rowMenuOpen = false; ctx.startActivity(Intent(Intent.ACTION_VIEW, builtinLink.toUri())) }
                                 )
                             }
                             DropdownMenuItem(
