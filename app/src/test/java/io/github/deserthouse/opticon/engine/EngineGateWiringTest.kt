@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -31,7 +32,7 @@ import com.sun.net.httpserver.HttpServer
  * 跑的是未改动的 PicpEngine.syncIndex 与 SubscriptionManager.sync：真实工作线程、真实的锁，
  * 只把 Context 换成只给目录和文案的假体。不发任何真实网络请求：
  *  - 应用图标库同步指向本机一个没人监听的端口（连接被拒，很快失败）；
- *  - 规则库同步的连通性探测换成可控制的 lambda。
+ *  - 规则库同步取字节的通道换成不联网的实现（批 UP 之前这里是「连通性探测」的接缝）。
  */
 class EngineGateWiringTest {
 
@@ -40,10 +41,16 @@ class EngineGateWiringTest {
 
     private val deadUrl = "http://127.0.0.1:1/never-reachable.zip"
 
+    /** 不联网的取字节通道：清单取不到、什么都下不了。 */
+    private val offline = object : AnipReleaseChannel.Access {
+        override fun fetchSmall(url: String, maxBytes: Long): ByteArray? = null
+        override fun fetchToFile(url: String, dest: File, maxBytes: Long): Boolean = false
+    }
+
     @Before
     fun setUp() {
         PreferenceManager.initForTest(InMemoryPrefs())
-        SubscriptionManager.connectivityProbe = { true }
+        SubscriptionManager.releaseAccess = offline
         // android.jar 的桩里 getString 永远返回 null：文案经接缝给占位值
         SubscriptionManager.strings = { _, id, _ -> "#$id" }
         PicpEngine.strings = { _, id, _ -> "#$id" }
@@ -52,6 +59,9 @@ class EngineGateWiringTest {
     @After
     fun gateMustBeFree() {
         assertFalse("a test left the sync gate held", SyncGate.isHeld)
+        SubscriptionManager.anipManifestOverride = { PreferenceManager.anipManifestOverride() }
+        SubscriptionManager.anipArchiveOverride = { PreferenceManager.anipArchiveOverride() }
+        SubscriptionManager.svgRasterizer = SvgRasterizer
     }
 
     private fun <T> CompletableDeferred<T>.awaitWithin(ms: Long): T =
@@ -126,14 +136,19 @@ class EngineGateWiringTest {
         val ctx = FakeFilesContext(tmp.newFolder("files"))
         val probeEntered = CountDownLatch(1)
         val releaseProbe = CountDownLatch(1)
-        SubscriptionManager.connectivityProbe = {
-            probeEntered.countDown()
-            releaseProbe.await(20, TimeUnit.SECONDS)
-            false
+        // 把同步卡在「取上游发布清单」这一步（同步体的第一处联网动作）
+        SubscriptionManager.releaseAccess = object : AnipReleaseChannel.Access {
+            override fun fetchSmall(url: String, maxBytes: Long): ByteArray? {
+                probeEntered.countDown()
+                releaseProbe.await(20, TimeUnit.SECONDS)
+                return null
+            }
+
+            override fun fetchToFile(url: String, dest: File, maxBytes: Long): Boolean = false
         }
         val first = CompletableDeferred<SubscriptionManager.SyncResult>()
         thread { SubscriptionManager.sync(ctx, onResult = { first.complete(it) }) }
-        assertTrue("first sync never reached the probe", probeEntered.await(10, TimeUnit.SECONDS))
+        assertTrue("first sync never reached the network", probeEntered.await(10, TimeUnit.SECONDS))
 
         val second = CompletableDeferred<SubscriptionManager.SyncResult>()
         SubscriptionManager.sync(ctx, onResult = { second.complete(it) })
@@ -143,11 +158,12 @@ class EngineGateWiringTest {
         releaseProbe.countDown()
         val firstResult = await(first)
         assertFalse(firstResult.busy)
-        assertFalse(firstResult.success) // 探测返回 false → 如实报「网络不可用」
+        assertFalse(firstResult.success) // 清单取不到、整库也下不了 → 如实报「下载失败」，不是「数据无效」
+        assertEquals("#${R.string.sync_download_failed}", firstResult.errorMessage)
         assertFalse(SyncGate.isHeld)
 
         // 门已经放掉：再发起一次不会被拒
-        SubscriptionManager.connectivityProbe = { false }
+        SubscriptionManager.releaseAccess = offline
         val third = CompletableDeferred<SubscriptionManager.SyncResult>()
         SubscriptionManager.sync(ctx, onResult = { third.complete(it) })
         assertFalse("the gate must be reusable after a finished sync", await(third).busy)
@@ -207,8 +223,11 @@ class EngineGateWiringTest {
         val ctx = FakeFilesContext(tmp.newFolder("files"))
         val source = PreferenceManager.addCustomSource("mystery", deadUrl, "")   // 默认格式：待确认
         PreferenceManager.setActiveAniaSourceId(source.id)
-        var probes = 0
-        SubscriptionManager.connectivityProbe = { probes++; true }
+        var requests = 0
+        SubscriptionManager.releaseAccess = object : AnipReleaseChannel.Access {
+            override fun fetchSmall(url: String, maxBytes: Long): ByteArray? { requests++; return null }
+            override fun fetchToFile(url: String, dest: File, maxBytes: Long): Boolean { requests++; return false }
+        }
 
         val result = CompletableDeferred<SubscriptionManager.SyncResult>()
         SubscriptionManager.sync(ctx, onResult = { result.complete(it) })
@@ -217,16 +236,21 @@ class EngineGateWiringTest {
         assertFalse("being refused is an ordinary failure, not busy", r.busy)
         assertFalse(r.success)
         assertEquals("#${R.string.sync_format_unspecified}", r.errorMessage)
-        assertEquals("no network use before the format is chosen", 0, probes)
+        assertEquals("no network use before the format is chosen", 0, requests)
     }
 
     @Test
     fun `rule sync - an exception in the body is reported as a failure instead of escaping to the caller`() {
         val ctx = FakeFilesContext(tmp.newFolder("files"))
-        // 内置源地址：同步会先做连通性探测。让探测抛异常，模拟同步体里的意外（磁盘写失败之类）。
+        // 内置源地址：清单取不到之后会去下整库。让下载抛异常，模拟同步体里的意外（磁盘写失败之类）。
+        // （取清单那一步自己兜异常、当作官方通道用不了，所以不能拿它来模拟。）
         // 此前这里不兜：异常一路逃到调用方的协程里，应用直接崩溃。
         var delivered = 0
-        SubscriptionManager.connectivityProbe = { throw IllegalStateException("simulated failure inside the sync body") }
+        SubscriptionManager.releaseAccess = object : AnipReleaseChannel.Access {
+            override fun fetchSmall(url: String, maxBytes: Long): ByteArray? = null
+            override fun fetchToFile(url: String, dest: File, maxBytes: Long): Boolean =
+                throw IllegalStateException("simulated failure inside the sync body")
+        }
 
         val result = CompletableDeferred<SubscriptionManager.SyncResult>()
         SubscriptionManager.sync(ctx, sourceUrl = AnipSync.BASE, onResult = { delivered++; result.complete(it) })
@@ -242,7 +266,11 @@ class EngineGateWiringTest {
     @Test
     fun `rule sync - an Error escaping the body still releases the gate`() {
         val ctx = FakeFilesContext(tmp.newFolder("files"))
-        SubscriptionManager.connectivityProbe = { throw AssertionError("simulated Error in sync body") }
+        SubscriptionManager.releaseAccess = object : AnipReleaseChannel.Access {
+            override fun fetchSmall(url: String, maxBytes: Long): ByteArray? =
+                throw AssertionError("simulated Error in sync body")
+            override fun fetchToFile(url: String, dest: File, maxBytes: Long): Boolean = false
+        }
 
         try {
             SubscriptionManager.sync(ctx, onProgress = null, onResult = { fail("no result expected") })
@@ -251,5 +279,193 @@ class EngineGateWiringTest {
             // expected
         }
         assertFalse(SyncGate.isHeld)
+    }
+
+    // ━━ 官方发布通道（批 UP） ━━
+
+    @Test
+    fun `rule sync - when upstream has nothing new the result says so and the follow-up is skipped`() {
+        val ctx = FakeFilesContext(tmp.newFolder("files"))
+        val bundle = AnipZipFixtures.build(
+            root = "", iconsDir = false,
+            categories = listOf(
+                AnipZipFixtures.Category("app", listOf(AnipZipFixtures.Declared("com.a"), AnipZipFixtures.Declared("com.b")))
+            )
+        )
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(bundle).joinToString("") { "%02x".format(it) }
+        var downloads = 0
+        SubscriptionManager.releaseAccess = object : AnipReleaseChannel.Access {
+            override fun fetchSmall(url: String, maxBytes: Long): ByteArray? =
+                """{"schemaVersion":1,"tag":"abc1234","timestamp":1,"assetName":"anip-bundle-abc1234.zip","downloadUrl":"anip-bundle-abc1234.zip","size":${bundle.size},"sha256":"$sha"}""".toByteArray()
+
+            override fun fetchToFile(url: String, dest: File, maxBytes: Long): Boolean {
+                downloads++
+                dest.writeBytes(bundle)
+                return true
+            }
+        }
+
+        val first = CompletableDeferred<SubscriptionManager.SyncResult>()
+        SubscriptionManager.sync(ctx, sourceUrl = AnipSync.BASE, onResult = { first.complete(it) })
+        val f = first.awaitWithin(15_000)
+        assertTrue(f.success)
+        assertTrue("the first sync brings a snapshot in", f.wasChanged)
+        assertEquals(2, f.iconCount)
+        assertEquals("abc1234", f.tag)
+        assertEquals("the release time reaches the caller for the status line", 1L, f.versionTime)
+
+        val second = CompletableDeferred<SubscriptionManager.SyncResult>()
+        SubscriptionManager.sync(ctx, sourceUrl = AnipSync.BASE, onResult = { second.complete(it) })
+        val s = second.awaitWithin(15_000)
+        assertTrue(s.success)
+        assertFalse("upstream has nothing new: the snapshot is not rebuilt", s.wasChanged)
+        assertEquals(2, s.iconCount)
+        assertEquals("abc1234", s.tag)
+        assertEquals(emptyList<String>(), s.revokedPackages)
+        assertEquals("the bundle is downloaded only once", 1, downloads)
+        assertFalse(SyncGate.isHeld)
+    }
+
+    @Test
+    fun `rule sync - the fallback archive address override is honoured`() {
+        // 设备验证套件把兜底的整库也指到本机测试源（d12：核对不上退回整库，已知答案不跟着真实上游变）
+        val ctx = FakeFilesContext(tmp.newFolder("files"))
+        val bundle = AnipZipFixtures.build(
+            root = "", iconsDir = false,
+            categories = listOf(AnipZipFixtures.Category("app", listOf(AnipZipFixtures.Declared("com.a"))))
+        )
+        val archive = AnipZipFixtures.build(
+            categories = listOf(AnipZipFixtures.Category("app", listOf(AnipZipFixtures.Declared("com.a"), AnipZipFixtures.Declared("com.b"))))
+        )
+        val localArchive = "http://127.0.0.1:28765/archive.zip"
+        val wrongHash = "0".repeat(64)
+        val fetched = ArrayList<String>()
+        SubscriptionManager.releaseAccess = object : AnipReleaseChannel.Access {
+            override fun fetchSmall(url: String, maxBytes: Long): ByteArray? =
+                // 清单里的 sha256 故意对不上包：官方包下到了也要退回整库
+                """{"schemaVersion":1,"tag":"abc1234","timestamp":1,"assetName":"anip-bundle-abc1234.zip","downloadUrl":"anip-bundle-abc1234.zip","size":${bundle.size},"sha256":"$wrongHash"}""".toByteArray()
+
+            override fun fetchToFile(url: String, dest: File, maxBytes: Long): Boolean {
+                fetched += url
+                val bytes = if (url == localArchive) archive else bundle
+                dest.writeBytes(bytes)
+                return true
+            }
+        }
+        SubscriptionManager.anipArchiveOverride = { localArchive }
+
+        val done = CompletableDeferred<SubscriptionManager.SyncResult>()
+        SubscriptionManager.sync(ctx, sourceUrl = AnipSync.BASE, onResult = { done.complete(it) })
+        val r = done.awaitWithin(15_000)
+
+        assertTrue(r.success)
+        assertTrue("整库归档没有版本可报", r.tag == null)
+        assertEquals(2, r.iconCount)
+        assertEquals(
+            listOf(
+                "https://github.com/${AnipReleaseChannel.REPO}/releases/latest/download/anip-bundle-abc1234.zip",
+                localArchive
+            ),
+            fetched
+        )
+    }
+
+    @Test
+    fun `rule sync - the manifest address follows the debug override`() {
+        // 设备验证套件靠它把内置源指到本机测试源（仅调试包）；清单从哪里取，包就按哪里解析
+        val ctx = FakeFilesContext(tmp.newFolder("files"))
+        val bundle = AnipZipFixtures.build(
+            root = "", iconsDir = false,
+            categories = listOf(AnipZipFixtures.Category("app", listOf(AnipZipFixtures.Declared("com.a"))))
+        )
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(bundle).joinToString("") { "%02x".format(it) }
+        val local = "http://127.0.0.1:28765/anip-release.json"
+        val manifests = ArrayList<String>()
+        val bundles = ArrayList<String>()
+        SubscriptionManager.anipManifestOverride = { local }
+        SubscriptionManager.releaseAccess = object : AnipReleaseChannel.Access {
+            override fun fetchSmall(url: String, maxBytes: Long): ByteArray? {
+                manifests += url
+                return """{"schemaVersion":1,"tag":"abc1234","timestamp":1,"assetName":"anip-bundle-abc1234.zip","downloadUrl":"anip-bundle-abc1234.zip","size":${bundle.size},"sha256":"$sha"}""".toByteArray()
+            }
+
+            override fun fetchToFile(url: String, dest: File, maxBytes: Long): Boolean {
+                bundles += url
+                dest.writeBytes(bundle)
+                return true
+            }
+        }
+
+        val done = CompletableDeferred<SubscriptionManager.SyncResult>()
+        SubscriptionManager.sync(ctx, sourceUrl = AnipSync.BASE, onResult = { done.complete(it) })
+        val r = done.awaitWithin(15_000)
+
+        assertTrue(r.success)
+        assertEquals(1, r.iconCount)
+        assertEquals("abc1234", r.tag)
+        assertEquals(listOf(local), manifests)
+        assertEquals(listOf("http://127.0.0.1:28765/anip-bundle-abc1234.zip"), bundles)
+    }
+
+    @Test
+    fun `rule sync - svg entries are rendered by the configured rasterizer`() {
+        // 批 UP：订阅管理器要把渲染器传进规则库同步。传丢了的话 SVG 条目全部按「读不出」处理，
+        // 设备上只看得到「少了几个图标」，看不出是哪一环断了
+        val ctx = FakeFilesContext(tmp.newFolder("files"))
+        val rendered = AnipZipFixtures.pngOf("rendered")
+        val bundle = AnipZipFixtures.build(
+            root = "", iconsDir = false,
+            categories = listOf(AnipZipFixtures.Category("app", listOf(
+                AnipZipFixtures.Declared("com.bitmap"),
+                AnipZipFixtures.Declared("com.vector", ext = "svg", format = "svg", png = AnipZipFixtures.svgOf("com.vector"))
+            )))
+        )
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(bundle).joinToString("") { "%02x".format(it) }
+        SubscriptionManager.releaseAccess = object : AnipReleaseChannel.Access {
+            override fun fetchSmall(url: String, maxBytes: Long): ByteArray? =
+                """{"schemaVersion":1,"tag":"abc1234","timestamp":1,"assetName":"anip-bundle-abc1234.zip","downloadUrl":"anip-bundle-abc1234.zip","size":${bundle.size},"sha256":"$sha"}""".toByteArray()
+
+            override fun fetchToFile(url: String, dest: File, maxBytes: Long): Boolean {
+                dest.writeBytes(bundle)
+                return true
+            }
+        }
+        val handed = ArrayList<Pair<String, Int>>()
+        SubscriptionManager.svgRasterizer = AnipSnapshotBuilder.IconRasterizer { svg, max ->
+            handed += String(svg, Charsets.UTF_8) to max
+            rendered
+        }
+
+        val done = CompletableDeferred<SubscriptionManager.SyncResult>()
+        SubscriptionManager.sync(ctx, sourceUrl = AnipSync.BASE, onResult = { done.complete(it) })
+        val r = done.awaitWithin(15_000)
+
+        assertTrue(r.success)
+        assertEquals(2, r.iconCount)
+        assertEquals(
+            listOf("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"72\" height=\"72\"><title>com.vector</title></svg>" to 150),
+            handed
+        )
+        val dir = File(ctx.filesDir, IconLibEngine.CACHE_DIR_ACCESSIBLE)
+        assertArrayEquals(rendered, File(dir, "com.vector.png").readBytes())
+        assertTrue(File(dir, "com.bitmap.png").isFile)
+    }
+
+    @Test
+    fun `rule sync - a local write failure is reported as storage, not as a network problem`() {
+        // 批 MT M3：磁盘满时归档落盘失败。文案经接缝给的是资源 id——断言用的是「存储空间不足」那一条，不是「下载失败」
+        val ctx = FakeFilesContext(tmp.newFolder("files"))
+        SubscriptionManager.releaseAccess = object : AnipReleaseChannel.Access {
+            override fun fetchSmall(url: String, maxBytes: Long): ByteArray? = null   // 官方通道用不上 → 退回整库
+
+            override fun fetchToFile(url: String, dest: File, maxBytes: Long): Boolean = throw StorageWriteException("disk full")
+        }
+
+        val done = CompletableDeferred<SubscriptionManager.SyncResult>()
+        SubscriptionManager.sync(ctx, sourceUrl = AnipSync.BASE, onResult = { done.complete(it) })
+        val r = done.awaitWithin(15_000)
+
+        assertFalse(r.success)
+        assertEquals("#" + R.string.sync_storage_full, r.errorMessage)
     }
 }

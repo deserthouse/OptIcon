@@ -95,6 +95,18 @@ android {
     }
 }
 
+// ━━━ Unit Tests ━━━
+// 真实上游包的已知答案测试（AnipRealBundleKnownAnswerTest）要指明包的位置，由 scripts/anip_known_answer.sh 传进来。
+// 平时的门禁不跑它：包不入库。这里用「排除」而不是让测试自己跳过，是因为发版预检要求 0 跳过。
+tasks.withType<Test>().configureEach {
+    val bundle = System.getProperty("opticon.anip.bundle")
+    if (bundle.isNullOrBlank()) {
+        filter.excludeTestsMatching("*AnipRealBundleKnownAnswerTest")
+    } else {
+        systemProperty("opticon.anip.bundle", bundle)
+    }
+}
+
 // ━━━ APK Output Naming: OptIcon-vX.Y.Z-YYYYMMDD-HHMMSS.apk ━━━
 androidComponents {
     onVariants(selector().all()) { variant ->
@@ -136,6 +148,9 @@ dependencies {
 
     // ━━━ Image Loading (Coil 2.x for Compose) ━━━
     implementation("io.coil-kt:coil-compose:2.7.0")
+
+    // ━━━ SVG Rendering (批 UP：上游规则库里的 SVG 图标在同步时渲染成 PNG；与上游 SDK 用的是同一个库) ━━━
+    implementation("com.caverock:androidsvg-aar:1.4")
 
     // ━━━ Coroutines ━━━
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")

@@ -313,11 +313,13 @@ https://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="sync_unpacking">Unpacking ANIP resources…</string>
     <string name="sync_saving">Saving %1$d icon rules…</string>
     <string name="sync_no_source">No source selected</string>
-    <string name="sync_network_unavailable">Network unavailable — check connection and retry</string>
     <string name="sync_invalid_data">Invalid data from source</string>
+    <string name="sync_storage_full">Not enough storage space — free some space and sync again</string>
     <string name="sync_download_failed">Download failed — check network or switch source</string>
     <string name="sync_anip_done">ANIP synced %1$d rule icons</string>
     <string name="sync_anip_uptodate">Already up to date (%1$d icons)</string>
+    <string name="sync_anip_done_upstream">ANIP synced %1$d rule icons · upstream&#160;%3$s&#160;(%2$s)</string>
+    <string name="sync_anip_uptodate_upstream">Rules up to date · %1$d icons · upstream&#160;%3$s&#160;(%2$s)</string>
     <string name="sync_anip_done_incomplete">Rule library synced, but publishing to the notification bar did not finish — sync again</string>
     <string name="sync_picp_streaming">Downloading PICP (streaming)…</string>
     <string name="sync_picp_bytes">Downloading %1$s</string>

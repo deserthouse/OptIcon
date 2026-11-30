@@ -1,5 +1,8 @@
 package io.github.deserthouse.opticon.network
 
+import io.github.deserthouse.opticon.BuildConfig
+import io.github.deserthouse.opticon.engine.StorageWriteException
+import io.github.deserthouse.opticon.util.TraceLogger
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -102,24 +105,40 @@ object NetworkExecutor {
     }
 
     /**
-     * Quick connectivity check — GET GitHub Raw README, callback with true/false.
+     * 取一个小文件（如上游的发布清单），最多 [maxBytes] 字节。同步调用，只在后台线程用。
+     * 请求失败、不是 2xx、超过上限 → null。
+     *
+     * 这里原先是一个「连通性探测」：GET 上游 GitHub Raw 上的 README，不通就当作断网。
+     * 批 UP（U1-c）去掉了他：下载用的域名是 github.com，探测用的却是 raw.githubusercontent.com，
+     * 后者不通、前者通的网络里（2026-11-28 本机直连实测就是这样），内置规则源的同步会被误报成
+     * 「网络不可用」。下载自己有超时兜底，失败由调用方如实报。
      */
-    fun checkConnectivity(onResult: (Boolean) -> Unit) {
-        fetchStringAsync(CONNECTIVITY_PROBE_URL,
-            onSuccess = { onResult(true) },
-            onFailure = { onResult(false) }
-        )
-    }
-
-    private const val CONNECTIVITY_PROBE_URL =
-        "https://raw.githubusercontent.com/BetterAndroid/android-notification-icon-project/main/README.md"
-
-    /** [checkConnectivity] 的同步版本——给已经在后台线程上的调用方用。 */
-    fun checkConnectivitySync(): Boolean = try {
-        client.newCall(Request.Builder().url(CONNECTIVITY_PROBE_URL).get().build())
-            .execute().use { it.isSuccessful }
-    } catch (e: Exception) {
-        false
+    fun fetchBytesBounded(url: String, maxBytes: Long): ByteArray? {
+        return try {
+            client.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    android.util.Log.w("OptIcon/Net", "fetchBytesBounded HTTP ${response.code} $url")
+                    return null
+                }
+                val body = response.body ?: return null
+                if (body.contentLength() > maxBytes) return null
+                val out = java.io.ByteArrayOutputStream()
+                body.byteStream().use { input ->
+                    val buffer = ByteArray(8192)
+                    // 多读一个字节，用来分辨「正好到上限」和「超了」
+                    while (out.size() <= maxBytes) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                    }
+                }
+                val bytes = out.toByteArray()
+                if (bytes.size > maxBytes) null else bytes
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("OptIcon/Net", "fetchBytesBounded failed $url: ${e.message}")
+            null
+        }
     }
 
     /**
@@ -150,8 +169,9 @@ object NetworkExecutor {
     fun fetchToFile(url: String, destFile: java.io.File, onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null): Boolean =
         fetchToFileBounded(url, destFile, onProgress = onProgress) == DownloadOutcome.OK
 
-    /** Bounded download result — distinguishes user cancel / budget breach from network failure. */
-    enum class DownloadOutcome { OK, CANCELLED, TOO_LARGE, FAILED }
+    /** Bounded download result — distinguishes user cancel / budget breach / local disk from network failure.
+     *  [STORAGE]：数据到了，本地写不进去（磁盘满等，批 MT M3）——不是网络的错。 */
+    enum class DownloadOutcome { OK, CANCELLED, TOO_LARGE, FAILED, STORAGE }
 
     /**
      * 可中断的取消信号：[isCancelled] 供下载循环轮询；[cancel] 还会直接取消
@@ -228,33 +248,84 @@ object NetworkExecutor {
         } catch (e: Exception) {
             // 被掐断的调用以 IOException 冒出来——按取消归位，不冒充网络故障
             token?.untrack()
+            if (token?.isCancelled != true) debugFailure(url, "execute", e)
             return if (token?.isCancelled == true) DownloadOutcome.CANCELLED else DownloadOutcome.FAILED
         }
         return try {
-            if (!response.isSuccessful) return DownloadOutcome.FAILED
-            val body = response.body ?: return DownloadOutcome.FAILED
-            val totalBytes = body.contentLength()
-            destFile.outputStream().use { fos ->
-                body.byteStream().use { input ->
-                    val buffer = ByteArray(8192)
-                    var read: Int
-                    var downloaded = 0L
-                    while (input.read(buffer).also { read = it } != -1) {
-                        if (shouldCancel?.invoke() == true) return DownloadOutcome.CANCELLED
-                        downloaded += read
-                        if (downloaded > maxBytes) return DownloadOutcome.TOO_LARGE
-                        fos.write(buffer, 0, read)
-                        onProgress?.invoke(downloaded, totalBytes)
-                    }
-                }
+            if (!response.isSuccessful) {
+                debugFailure(url, "HTTP ${response.code}", null)
+                return DownloadOutcome.FAILED
             }
-            DownloadOutcome.OK
+            val body = response.body ?: run {
+                debugFailure(url, "no body", null)
+                return DownloadOutcome.FAILED
+            }
+            writeBody(body.byteStream(), destFile, body.contentLength(), maxBytes, shouldCancel, onProgress)
+        } catch (_: StorageWriteException) {
+            DownloadOutcome.STORAGE
         } catch (e: Exception) {
             if (token?.isCancelled == true) return DownloadOutcome.CANCELLED
+            // 读响应体失败的 IOException 已在 writeBody 里带着已读字节数记过；这里只记其余的
+            if (e !is IOException) debugFailure(url, "write body", e)
             DownloadOutcome.FAILED
         } finally {
             response.close()
             token?.untrack()
+        }
+    }
+
+    /**
+     * 下载失败的原始原因（阶段、异常类型与信息）。只在调试构建里记：设备验证套件定位「下载失败」用——
+     * 2026-11-29 整跑时本机测试源的 1.8MB 包连着三次「没下到」，日志里只有结论、没有原因，事后无法定性。
+     * 正式包不记这条，行为不变。[fetchBytesBounded] 的小文件那条本来就带着原因。
+     */
+    private fun debugFailure(target: String, stage: String, e: Exception?) {
+        if (!BuildConfig.DEBUG) return
+        val cause = e?.let { " — ${it.javaClass.name}: ${it.message}" }.orEmpty()
+        TraceLogger.w("OptIcon/Net", "download failed at $stage: $target$cause")
+    }
+
+    /** 打开本地输出文件的方式。单测换成写一半就失败的流——磁盘满时「写失败」这一条路径只有这样测得到（批 MT M3）。 */
+    internal var openOutput: (java.io.File) -> java.io.OutputStream = { it.outputStream() }
+
+    /** 把响应体写进本地文件。网络读失败向上抛 IOException（归下载失败）；本地写失败抛 [StorageWriteException]。 */
+    private fun writeBody(
+        input: java.io.InputStream,
+        destFile: java.io.File,
+        totalBytes: Long,
+        maxBytes: Long,
+        shouldCancel: (() -> Boolean)?,
+        onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)?
+    ): DownloadOutcome {
+        val out = try {
+            openOutput(destFile)
+        } catch (e: IOException) {
+            throw StorageWriteException("cannot open ${destFile.name}", e)
+        }
+        return out.use { fos ->
+            input.use { source ->
+                val buffer = ByteArray(8192)
+                var downloaded = 0L
+                while (true) {
+                    val read = try {
+                        source.read(buffer)
+                    } catch (e: IOException) {
+                        debugFailure(destFile.name, "read body after $downloaded of $totalBytes bytes", e)
+                        throw e
+                    }
+                    if (read == -1) break
+                    if (shouldCancel?.invoke() == true) return DownloadOutcome.CANCELLED
+                    downloaded += read
+                    if (downloaded > maxBytes) return DownloadOutcome.TOO_LARGE
+                    try {
+                        fos.write(buffer, 0, read)
+                    } catch (e: IOException) {
+                        throw StorageWriteException("cannot write ${destFile.name}", e)
+                    }
+                    onProgress?.invoke(downloaded, totalBytes)
+                }
+            }
+            DownloadOutcome.OK
         }
     }
 }

@@ -83,7 +83,7 @@ A: The project is developed against AOSP as the mainline, with OOS (OnePlus 15) 
 
 **Q: Does it phone home?**
 
-A: It only accesses the corresponding repositories when you explicitly sync the rule set or download icon assets; if you enable "Auto lib update (background)" in settings (off by default), the SystemUI process periodically checks and downloads updates of the **official upstream rule library** on its own (not while the module's master switch is off; it always uses the official library, whatever rule source is selected). Beyond that it makes no network requests; no subscriptions, no telemetry, no crash reporting, nothing uploaded.
+A: It only accesses the corresponding repositories when you explicitly sync the rule set or download icon assets; if you enable "Auto lib update (background)" in settings (off by default), the SystemUI process periodically checks whether the **official upstream rule library** has a new version — each check fetches a tiny manifest, and the bundle is downloaded only when there is something new (it always uses the official library, whatever rule source is selected; not while the module's master switch is off). Beyond that it makes no network requests; no subscriptions, no telemetry, no crash reporting, nothing uploaded.
 
 **Q: Why a night heron as the icon?**
 
@@ -151,6 +151,22 @@ This project is open-sourced under the [AGPL-3.0](LICENSE) license.
 
 - Notification icon rule resources come from [ANIP](https://github.com/BetterAndroid/android-notification-icon-project) (formerly ANIA): licensed AGPL-3.0 during the ANIA era and Apache-2.0 under ANIP; consumed via runtime download, never bundled or redistributed
 - PICP icon assets are downloaded on demand for personal use and are not redistributed (see its repository for details)
+
+### Third-party open-source components
+
+The APK contains the following open-source components. They are copyright their respective authors and licensed under the [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) license. The list is taken from the runtime dependencies of the release build; every module was checked against the license declared in its POM or embedded in the package, and they are grouped by project here:
+
+| Component | Used for | Project |
+|---|---|---|
+| AndroidX / Jetpack Compose (Material 3, Navigation, Lifecycle, Activity, AppCompat, Core, …) | UI and core components | [developer.android.com/jetpack](https://developer.android.com/jetpack) |
+| Kotlin standard library, coroutines and serialization | Language runtime, async, data parsing | [kotlinlang.org](https://kotlinlang.org), [Kotlin/kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines) |
+| OkHttp / Okio | Networking | [square.github.io/okhttp](https://square.github.io/okhttp/) |
+| Coil | Image loading | [coil-kt.github.io/coil](https://coil-kt.github.io/coil/) |
+| AndroidSVG | Rasterizing the rule library's SVG icons | [BigBadaboom/androidsvg](https://github.com/BigBadaboom/androidsvg) |
+| Accompanist | Drawing Drawables in Compose | [google/accompanist](https://github.com/google/accompanist) |
+| Guava (listenablefuture), JetBrains Annotations, JSpecify | Concurrency helper and annotations pulled in by dependencies | [google/guava](https://github.com/google/guava), [JetBrains/java-annotations](https://github.com/JetBrains/java-annotations), [jspecify/jspecify](https://github.com/jspecify/jspecify) |
+
+The [libxposed API](https://github.com/libxposed/api) (Apache-2.0) is referenced at compile time only: it is provided by LSPosed at runtime and not shipped in the APK.
 
 ---
 

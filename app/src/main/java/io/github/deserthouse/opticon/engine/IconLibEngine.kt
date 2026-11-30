@@ -2,7 +2,6 @@ package io.github.deserthouse.opticon.engine
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.LruCache
 import org.json.JSONArray
@@ -129,14 +128,30 @@ object IconLibEngine {
             val file = File(dir, "$packageName.png")
             if (!file.exists()) return@read null
 
+            // 两遍解码，长边不超过 DecodeBudget.LOOKUP_MAX_SIDE：规则库里的位图只有字节上限，
+            // 尺寸异常大的直接解码会抛 OutOfMemoryError，下面的 catch 接不住（对抗自查，2026-11-29）
             try {
-                val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
-                val bitmap = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return@read null
+                val bitmap = DecodeBudget.decode(file, DecodeBudget.LOOKUP_MAX_SIDE) ?: return@read null
                 l1Cache?.put(packageName, bitmap)
                 bitmap
             } catch (e: Exception) {
                 null
             }
+        }
+    }
+
+    /**
+     * 旧版规则就地写入之后，要在库目录里留下的两样东西：
+     *  - 来源标记：库目录里现在是旧版（Legacy JSON）规则。规则库（ANIP）同步是整目录切换，标记随之消失——
+     *    下一次旧版同步即使内容没变，也知道要重新落库（SubscriptionManager.needsApply）。
+     *  - 作废版本记录（source.json）：就地写入之后目录里已经不是规则库同步留下的那份快照，记录留着的话，
+     *    下一次规则库同步会因为「上游标签没变」判成已是最新，库里却还是旧版规则的内容（盲审 BU-05）。
+     * 纯文件操作，单测用临时目录就能测。
+     */
+    internal fun markLegacyInPlace(dir: File, iconsWritten: Int) {
+        try { File(dir, RuleLibrary.SOURCE_FILE).delete() } catch (_: Exception) { }
+        if (iconsWritten > 0) {
+            try { File(dir, LEGACY_ORIGIN_FILE).writeText("legacy", Charsets.UTF_8) } catch (_: Exception) { }
         }
     }
 
@@ -196,11 +211,7 @@ object IconLibEngine {
             // Persist meta index
             val metaJson = JSONObject().apply { put("apps", metaArr) }
             File(dir, META_FILE).writeText(metaJson.toString(), Charsets.UTF_8)
-            // 来源标记：库目录里现在是旧版（Legacy JSON）规则。规则库（ANIP）同步是整目录切换，
-            // 标记随之消失——下一次旧版同步即使内容没变，也知道要重新落库（SubscriptionManager.needsApply）。
-            if (count > 0) {
-                try { File(dir, LEGACY_ORIGIN_FILE).writeText("legacy", Charsets.UTF_8) } catch (_: Exception) { }
-            }
+            markLegacyInPlace(dir, count)
 
             // Rebuild in-memory meta index (lightweight, no Base64)
             lock.write {

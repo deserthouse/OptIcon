@@ -395,6 +395,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     // ━━━ ANIA sync ━━━
 
+    private fun ruleSyncStatus(ctx: Context, text: RuleSyncStatus.Text): String =
+        if (text.args.isEmpty()) ctx.getString(text.resId) else ctx.getString(text.resId, *text.args)
+
     fun syncAnia() {
         if (_aniaSyncing.value) return
         val ctx = getApplication<Application>().applicationContext
@@ -425,8 +428,22 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                                 ?: ctx.getString(io.github.deserthouse.opticon.R.string.sync_failed)
                         } else if (!r.wasChanged) {
                             _aniaSyncFailed.value = false
-                            _aniaSyncStatus.value = ctx.getString(
-                                io.github.deserthouse.opticon.R.string.sync_anip_uptodate, r.iconCount)
+                            // 上游没有新版本：快照没动。但共享目录里的镜像不一定还齐（被清掉、上一次收尾
+                            // 中途被杀、镜像时写失败）——先核实，缺了就补发（盲审 BU-02）。
+                            // 「…发布到通知栏没有完成——请再同步一次」这条恢复路径靠的就是它。
+                            val published = try {
+                                ruleSyncFinisher(ctx, routedFormat).repairIfNeeded()
+                            } catch (t: Throwable) {
+                                TraceLogger.w(TAG, "rule sync follow-up crashed: $t")
+                                false
+                            }
+                            _aniaSyncFailed.value = !published
+                            // 上游没有新版本：文案带上游版本（批 UP-U4）；旧版规则源没有版本可报，用原来的说法
+                            _aniaSyncStatus.value = if (published) {
+                                ruleSyncStatus(ctx, RuleSyncStatus.upToDate(r.iconCount, r.tag, r.versionTime))
+                            } else {
+                                ctx.getString(io.github.deserthouse.opticon.R.string.sync_anip_done_incomplete)
+                            }
                         } else {
                             _aniaIconCount.value = r.iconCount
                             // 收尾单独兜底（独立复审 D-04）：走到这里规则库已经同步成功，收尾
@@ -440,7 +457,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                             }
                             _aniaSyncFailed.value = !followUpOk
                             _aniaSyncStatus.value = if (followUpOk) {
-                                ctx.getString(io.github.deserthouse.opticon.R.string.sync_anip_done, r.iconCount)
+                                ruleSyncStatus(ctx, RuleSyncStatus.done(r.iconCount, r.tag, r.versionTime))
                             } else {
                                 ctx.getString(io.github.deserthouse.opticon.R.string.sync_anip_done_incomplete)
                             }
@@ -459,83 +476,47 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     /**
-     * 规则库同步成功之后的收尾（在同步线程上）：
-     * 重建内存索引 → 镜像到共享目录 → 清掉被撤销的包的镜像 → 写规则版本戳。
+     * 规则库同步成功之后的收尾（在同步线程上）。四步与顺序在 [RuleSyncFinisher]（有测试）：
+     * 读入旧版规则文件 → 镜像到共享目录 → 清掉被撤销的包的镜像 → 写撤销清单与规则版本戳。
      *
-     * 修复批（X-04 / X-21）：
-     *  - 旧版 base64 规则文件只在当前源确实是 Legacy JSON 时才导入。此前只要文件
-     *    还在就导入，规则库（ANIP）刚同步好的结果会被这份旧内容覆盖回去。
-     *  - 镜像只往共享目录里写、从不删：上游撤销的包留在原地，通知栏继续显示旧图标。
-     *    现在删掉它们的镜像——但只为「用户没有启用自定义」的包删。
-     *  - 写规则版本戳，让 hook 侧的图标缓存失效。
-     *
-     * @return false = 规则库已同步，但镜像或撤销清理没有做完（版本戳照写——规则库确实换了，
-     *  hook 的图标缓存必须作废）。独立复审 D-04：这两件事的结果要分开报。
+     * @return false = 规则库已同步，但镜像或撤销清理没有做完（版本戳照写）。
      */
-    private fun finishRuleSync(ctx: Context, routedFormat: io.github.deserthouse.opticon.domain.SourceFormat, revoked: List<String>): Boolean {
-        // 与应用启动入口共用 RuleLibraryLoader：旧版规则文件只在当前源确实是 Legacy JSON 时才导入。
-        // 此前这里只看「旧文件还在就导入」，规则库刚同步好的结果会被旧内容覆盖回去（X-21）。
-        io.github.deserthouse.opticon.engine.RuleLibraryLoader.load(ctx, routedFormat)
+    private fun finishRuleSync(ctx: Context, routedFormat: io.github.deserthouse.opticon.domain.SourceFormat, revoked: List<String>): Boolean =
+        ruleSyncFinisher(ctx, routedFormat).finish(revoked)
 
+    /** 同步收尾的执行者（在同步线程上用）。镜像是否齐全以共享目录里的实际文件为准。 */
+    private fun ruleSyncFinisher(ctx: Context, routedFormat: io.github.deserthouse.opticon.domain.SourceFormat): io.github.deserthouse.opticon.engine.RuleSyncFinisher {
+        // 与应用启动入口共用 RuleLibraryLoader：旧版规则文件只在当前源确实是 Legacy JSON 时才导入（X-21）。
         // OI-02: skip apps the user has configured with a non-rules strategy —
         // a rules update must never silently replace their authored icon.
-        // Z4③（架构前置）：批量覆写共享产物与保存流水线互斥——
-        // 这是 Coordinator 锁外最实际的交错写者
         val userAuthored = { pkg: String ->
             PreferenceManager.isMethodEnabled(pkg) &&
                 PreferenceManager.getStrategy(pkg) != io.github.deserthouse.opticon.ui.state.IconStrategy.FANKES
         }
-        var complete = true
-        try {
-            io.github.deserthouse.opticon.engine.publish.PublishCoordinator
-                .withPipelineBlocking("ania-sync-mirror") {
-                    io.github.deserthouse.opticon.engine.SharedIconStore.mirrorAllFromDir(
-                        ctx, java.io.File(ctx.filesDir, "fankes_cache"), userAuthored
-                    )
-                }
-        } catch (t: Throwable) {
-            complete = false
-            TraceLogger.w(TAG, "rule sync follow-up: mirroring failed: $t")
-        }
-
-        // 撤销清理：只为没有启用自定义的包删共享目录里的镜像；逐包尽力而为，失败只记日志。
-        // 「是否启用自定义」的判定放在流水线锁内求值——判定与删除之间若插进一次
-        // 「为同一个包保存自定义」的保存，删掉的会是用户刚保存的图标。
-        var removed = 0
-        var kept = 0
-        try {
-            io.github.deserthouse.opticon.engine.publish.PublishCoordinator
-                .withPipelineBlocking("ania-sync-revoke") {
-                    val doomed = io.github.deserthouse.opticon.engine.RuleSyncFollowUp
-                        .mirrorsToDelete(revoked) { pkg -> PreferenceManager.isMethodEnabled(pkg) }
-                    kept = revoked.size - doomed.size
-                    doomed.forEach { pkg ->
-                        runCatching {
-                            io.github.deserthouse.opticon.engine.SharedIconStore.deleteIcon(ctx, pkg)
-                        }.onSuccess { if (it) removed++ }
-                            .onFailure { TraceLogger.w(TAG, "revoke cleanup failed for $pkg: ${it.message}") }
-                    }
-                }
-        } catch (t: Throwable) {
-            complete = false
-            TraceLogger.w(TAG, "rule sync follow-up: revoke cleanup failed: $t")
-        }
-        TraceLogger.i(
-            TAG,
-            "rule sync follow-up: revoked=${revoked.size}, mirrors removed=$removed, kept (customized)=$kept" +
-                if (complete) "" else " (incomplete)"
+        val rulesDir = java.io.File(ctx.filesDir, "fankes_cache")
+        return io.github.deserthouse.opticon.engine.RuleSyncFinisher(
+            importLegacyRules = { io.github.deserthouse.opticon.engine.RuleLibraryLoader.load(ctx, routedFormat) },
+            // Z4③（架构前置）：批量覆写共享产物与保存流水线互斥——这是 Coordinator 锁外最实际的交错写者
+            withPipeline = { label, block ->
+                io.github.deserthouse.opticon.engine.publish.PublishCoordinator.withPipelineBlocking(label) { block() }
+            },
+            mirrorAll = {
+                io.github.deserthouse.opticon.engine.SharedIconStore.mirrorAllFromDir(ctx, rulesDir, userAuthored)
+            },
+            mirrorsPresent = {
+                io.github.deserthouse.opticon.engine.SharedIconStore.ruleMirrorsPresent(rulesDir, userAuthored)
+            },
+            isCustomized = { pkg -> PreferenceManager.isMethodEnabled(pkg) },
+            deleteMirror = { pkg -> io.github.deserthouse.opticon.engine.SharedIconStore.deleteIcon(ctx, pkg) },
+            writeRevokedList = { list ->
+                io.github.deserthouse.opticon.engine.SharedIconStore.writeRevokedPackages(ctx, list) != null
+            },
+            writeStamp = {
+                io.github.deserthouse.opticon.engine.SharedIconStore.writeRulesStamp(ctx, System.currentTimeMillis()) != null
+            },
+            warn = { TraceLogger.w(TAG, it) },
+            info = { TraceLogger.i(TAG, it) },
         )
-
-        // 撤销清单与规则版本戳（先后不能反）：hook 看到版本戳变化时读清单，删掉它本地
-        // 缓存里对应的文件——本地缓存是独立的一份快照，不随应用侧的手动同步更新；
-        // 只清共享目录的话，hook 退到本地缓存还会把被撤销的图标显示出来。
-        io.github.deserthouse.opticon.engine.SharedIconStore
-            .writeRevokedPackages(ctx, revoked)
-            ?: TraceLogger.w(TAG, "revoked list write failed — hook-local cache may keep revoked icons")
-        val stamped = io.github.deserthouse.opticon.engine.SharedIconStore
-            .writeRulesStamp(ctx, System.currentTimeMillis())
-        if (stamped == null) TraceLogger.w(TAG, "rules stamp write failed — hook icon cache may stay stale")
-        return complete
     }
 
     // ━━━ PICP sync ━━━

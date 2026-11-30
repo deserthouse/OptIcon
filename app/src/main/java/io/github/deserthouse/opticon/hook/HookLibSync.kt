@@ -2,8 +2,11 @@ package io.github.deserthouse.opticon.hook
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import io.github.deserthouse.opticon.engine.AnipReleaseChannel
+import io.github.deserthouse.opticon.engine.AnipSnapshotBuilder
+import io.github.deserthouse.opticon.engine.AnipSync
 import io.github.deserthouse.opticon.engine.RuleLibrary
+import io.github.deserthouse.opticon.engine.SvgRasterizer
 import io.github.deserthouse.opticon.util.TraceLogger
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -30,6 +33,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *     观察者也建立不起来——只能靠轮询在解锁之后发现真实状态。
  *
  * 是否同步的判定在 [SyncLoopController]（纯 Kotlin、有测试）。
+ * 一轮巡检的外围规矩（总开关闸、补建观察者、开关变化算事件）在 [SyncRound]（同样纯 Kotlin、有测试）。
  *
  * Icons land in cacheDir/opticon_hook_icons/{pkg}.png — cacheDir of the
  * SystemUI process, readable without any cross-domain access.
@@ -63,12 +67,20 @@ object HookLibSync {
     private val started = AtomicBoolean(false)
     private val wakeSignal = WakeSignal()
 
-    /** 上一轮看到的开关状态。巡检自己发现「关 → 开」时按事件处理。 */
+    /** 取字节与 SVG 渲染的注入点（批 UP）。生产都是 null / [SvgRasterizer]；单测换成不联网、不依赖
+     *  Android 图形的实现，用来验证这条接线上「清单从哪取、SVG 交给谁渲染」真的传到了。 */
+    internal var releaseAccess: AnipReleaseChannel.Access? = null
+    internal var svgRasterizer: AnipSnapshotBuilder.IconRasterizer = SvgRasterizer
+
+    /** 巡检的「一轮」：总开关闸、补建观察者、开关变化算事件都在那儿（纯 Kotlin、有测试）。 */
     @Volatile
-    private var lastKnownEnabled: Boolean = false
+    private var round: SyncRound? = null
 
     @Volatile
     private var iconDir: File? = null
+
+    /** 单测用：清掉缓存的缓存目录，让下一个测试用自己的临时目录。 */
+    internal fun forgetDirForTest() { iconDir = null }
 
     @Volatile
     private var appContext: Context? = null
@@ -155,7 +167,10 @@ object HookLibSync {
         val f = File(dir(context), "$pkg.png")
         if (!f.isFile) return null
         return try {
-            BitmapFactory.decodeFile(f.absolutePath) ?: run { f.delete(); null }
+            // 两遍解码，长边不超过 DecodeBudget.HOOK_MAX_SIDE：与镜像路径上的解码点一致。
+            // 规则库里的位图只有字节上限，尺寸异常大的直接解码抛 OutOfMemoryError，下面的 catch 接不住（对抗自查，2026-11-29）
+            io.github.deserthouse.opticon.engine.DecodeBudget.decode(f, io.github.deserthouse.opticon.engine.DecodeBudget.HOOK_MAX_SIDE)
+                ?: run { f.delete(); null }
         } catch (_: Exception) { null }
     }
 
@@ -188,8 +203,12 @@ object HookLibSync {
     fun start(context: Context) {
         appContext = context.applicationContext
         if (!started.compareAndSet(false, true)) return
-        lastKnownEnabled = autoUpdateEnabled()
-        TraceLogger.i(TAG, "self-sync loop starting (auto update now ${if (lastKnownEnabled) "on" else "off"})")
+        val initiallyEnabled = autoUpdateEnabled()
+        round = SyncRound(
+            productionEnv(context), initiallyEnabled,
+            log = { TraceLogger.i(TAG, it) }, bootDelayMs = BOOT_DELAY_MS
+        )
+        TraceLogger.i(TAG, "self-sync loop starting (auto update now ${if (initiallyEnabled) "on" else "off"})")
         Thread({ loop(context) }, "OptIconHookLibSync").apply { isDaemon = true }.start()
     }
 
@@ -215,40 +234,26 @@ object HookLibSync {
                 true
             }
             try {
-                runRound(context, controller, bootAt, woken)
+                round?.run(controller, bootAt, woken)
             } catch (t: Throwable) {
                 TraceLogger.w(TAG, "sync loop round failed: $t")
             }
         }
     }
 
-    private fun runRound(context: Context, controller: SyncLoopController, bootAt: Long, woken: Boolean) {
-        // 共享目录可能到这时才变得可读（带锁屏密码的设备首次解锁之后）：
-        // hook 初始化时没建起来的观察者在这里补上
-        NotificationHook.ensureSharedDirObserver()
-        val enabled = autoUpdateEnabled()
-        val byEvent = countsAsEvent(woken, enabled, lastKnownEnabled)
-        if (enabled != lastKnownEnabled) {
-            TraceLogger.i(TAG, "auto lib update is now ${if (enabled) "on" else "off"}")
-            lastKnownEnabled = enabled
-        }
-        val now = android.os.SystemClock.elapsedRealtime()
-        val due = controller.shouldSync(
-            enabled = enabled,
-            bootDelayElapsed = now - bootAt >= BOOT_DELAY_MS,
-            byEvent = byEvent,
-            nowMs = now
-        )
-        // 总开关关着：这一轮跳过。不记为「同步过」——总开关一开，下一轮巡检就同步。
-        if (!due || !masterEnabled()) return
-        val ok = syncNow(context)
-        if (ok) NotificationHook.onHookLibSynced()
-        controller.onSyncFinished(ok, android.os.SystemClock.elapsedRealtime())
-        TraceLogger.i(
-            TAG,
-            "self-sync ${if (ok) "ok" else "failed"}, next in ${controller.currentIntervalMs / 3600000}h" +
-                if (byEvent) " (event-triggered)" else ""
-        )
+    /** 生产环境的一轮：读文件、起同步、作废位图缓存。 */
+    private fun productionEnv(context: Context) = object : RoundEnv {
+        override fun ensureSharedDirObserver() = NotificationHook.ensureSharedDirObserver()
+
+        override fun autoUpdateEnabled(): Boolean = this@HookLibSync.autoUpdateEnabled()
+
+        override fun masterEnabled(): Boolean = this@HookLibSync.masterEnabled()
+
+        override fun sync(): AnipSync.SyncOutcome? = syncNow(context)
+
+        override fun onIconsChanged() = NotificationHook.onHookLibSynced()
+
+        override fun now(): Long = android.os.SystemClock.elapsedRealtime()
     }
 
     /**
@@ -284,22 +289,37 @@ object HookLibSync {
         wakeSignal.wake()
     }
 
-    /** One-shot sync: download ANIP manifests + PNGs into cacheDir. 同一时刻只跑一个。 */
-    fun syncNow(context: Context): Boolean {
-        if (!syncing.compareAndSet(false, true)) return false
+    /**
+     * One-shot sync: 把规则库同步进 hook 自己的缓存目录。同一时刻只跑一个。
+     *
+     * @return null = 已有一次在跑；否则是这次同步的结果（[AnipSync.SyncOutcome.ok] 为 false 表示没做成）。
+     */
+    fun syncNow(context: Context): AnipSync.SyncOutcome? {
+        if (!syncing.compareAndSet(false, true)) return null
         // 也占用进程级同步锁：读路径据此判断「能不能清暂存目录」（RuleLibrary.prepareForRead）。
         // 同步期间读路径只收敛中间态，不会删掉正在构建的暂存目录。
         if (!io.github.deserthouse.opticon.engine.SyncGate.tryAcquire()) {
             syncing.set(false)
-            return false
+            return null
         }
         try {
-            val count = io.github.deserthouse.opticon.engine.AnipSync.syncTo(dir(context), context = context)
-            TraceLogger.i(TAG, "ingested $count rule icons into hook-local cache")
-            return count > 0
+            val outcome = AnipSync.syncDetailed(
+                dir(context), context = context, access = releaseAccess, rasterizer = svgRasterizer
+            )
+            when {
+                // 上游没有新版本：只取了一次清单（260 字节），快照没动。设备验证套件靠日志区分
+                // 「同步过了、没变化」和「没同步」，所以这两种结果各有一句固定的话。
+                outcome.ok && outcome.unchanged ->
+                    TraceLogger.i(TAG, "hook rule cache is already at release ${outcome.tag} (${outcome.count} icons) — nothing to sync")
+                outcome.ok ->
+                    TraceLogger.i(TAG, "ingested ${outcome.count} rule icons into hook-local cache")
+                else ->
+                    TraceLogger.w(TAG, "syncNow did not finish: ${outcome.failure}")
+            }
+            return outcome
         } catch (e: Throwable) {
             TraceLogger.w(TAG, "syncNow: ${e.message}")
-            return false
+            return AnipSync.SyncOutcome(0, failure = AnipSync.Failure.LOCAL)
         } finally {
             syncing.set(false)
             io.github.deserthouse.opticon.engine.SyncGate.release()
