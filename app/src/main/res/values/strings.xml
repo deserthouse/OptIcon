@@ -120,7 +120,7 @@
     <string name="icon_pack_search_hint">Search icons or app name</string>
     <string name="select_icon_pack_hint">Select an icon pack</string>
     <string name="select_icon_pack">Select icon pack</string>
-    <string name="icons_available"> icons available</string>
+    <string name="pack_icons_count">%1$s icons · %2$d mappings</string>
     <string name="strategy_asset_b_label">Adaptive icon layer extraction</string>
     <string name="strategy_asset_b_foreground">Foreground (Logo)</string>
     <string name="strategy_asset_b_background">Background (Color)</string>
@@ -247,6 +247,15 @@ https://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="cd_edit_source">Edit source</string>
     <string name="cd_more_options">More options</string>
     <string name="source_project_page">Project page</string>
+    <string name="material_cat_communication">Communication</string>
+    <string name="material_cat_social">Social</string>
+    <string name="material_cat_tools">Tools</string>
+    <string name="material_cat_gaming">Gaming</string>
+    <string name="material_cat_media">Media</string>
+    <string name="material_cat_system">System</string>
+    <string name="material_cat_shopping">Shopping</string>
+    <string name="material_cat_travel">Travel</string>
+    <string name="material_cat_other">Other</string>
     <string name="cd_delete_source">Delete source</string>
     <string name="cd_open_link">Open source link</string>
     <!-- batch SYNC V3: source payload format (mandatory explicit choice on add) -->

@@ -120,7 +120,7 @@
     <string name="icon_pack_search_hint">搜索图标或应用名</string>
     <string name="select_icon_pack_hint">请选择一个图标包</string>
     <string name="select_icon_pack">选择图标包</string>
-    <string name="icons_available">个图标可用</string>
+    <string name="pack_icons_count">%1$s 个图标 · %2$d 条映射</string>
     <string name="strategy_asset_b_label">应用自适应图标分层拆解</string>
     <string name="strategy_asset_b_foreground">前景层 (Logo)</string>
     <string name="strategy_asset_b_background">背景层 (底色)</string>
@@ -246,6 +246,15 @@ https://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="cd_edit_source">编辑订阅源</string>
     <string name="cd_more_options">更多选项</string>
     <string name="source_project_page">项目主页</string>
+    <string name="material_cat_communication">通讯</string>
+    <string name="material_cat_social">社交</string>
+    <string name="material_cat_tools">工具</string>
+    <string name="material_cat_gaming">游戏</string>
+    <string name="material_cat_media">媒体</string>
+    <string name="material_cat_system">系统</string>
+    <string name="material_cat_shopping">购物</string>
+    <string name="material_cat_travel">旅行</string>
+    <string name="material_cat_other">其他</string>
     <string name="cd_delete_source">删除订阅源</string>
     <string name="cd_open_link">打开订阅源链接</string>
     <!-- 批 SYNC V3：订阅源数据格式（添加时必选，不做推断） -->

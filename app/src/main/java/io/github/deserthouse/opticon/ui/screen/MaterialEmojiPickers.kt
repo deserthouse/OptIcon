@@ -4,8 +4,8 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.*
@@ -15,15 +15,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.dp
 import io.github.deserthouse.opticon.R
-import io.github.deserthouse.opticon.engine.MaterialIconRenderer
-import io.github.deserthouse.opticon.ui.component.captureVectorBitmap
+import io.github.deserthouse.opticon.ui.component.renderVectorBitmap
 import io.github.deserthouse.opticon.ui.theme.OptShapes
 
 /**
- * T4-A：Material 图标库选择器（ModalBottomSheet）——按类别分段展示，
- * 点击即在该 Composable 内捕获位图（VectorCapture）并回传 VM 持久化。
+ * T4-A：Material 图标库选择器（ModalBottomSheet）——按类别分段展示（标题占满整行、类别名本地化，批 W W5），
+ * 点击时才把该图标渲染成位图（renderVectorBitmap）并回传 VM 持久化——格子里只留 painter（批 W U18）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -39,17 +39,20 @@ fun MaterialIconPickerSheet(
                 columns = GridCells.Adaptive(72.dp),
                 modifier = Modifier.fillMaxWidth().height(480.dp)
             ) {
-                MaterialIconRenderer.categories.forEach { (category, entries) ->
-                    item(key = "cat_$category") {
-                        Text(
-                            category,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        )
-                    }
-                    items(entries, key = { "$category-${it.first}" }) { (name, icon) ->
-                        MaterialIconCell(icon = icon, name = name, onPick = onPick)
+                // 批 W W5（口味事项已定）：标题占满整行、titleSmall、onSurface；靠留白分组，不加分隔线
+                materialGridRows().forEach { row ->
+                    when (row) {
+                        is MaterialGridRow.Header -> item(key = row.key, span = { GridItemSpan(maxLineSpan) }) {
+                            Text(
+                                stringResource(row.titleRes),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(top = if (row.first) 4.dp else 16.dp, bottom = 8.dp)
+                            )
+                        }
+                        is MaterialGridRow.Cell -> item(key = row.key) {
+                            MaterialIconCell(icon = row.icon, name = row.name, onPick = onPick)
+                        }
                     }
                 }
             }
@@ -59,14 +62,14 @@ fun MaterialIconPickerSheet(
 
 @Composable
 private fun MaterialIconCell(icon: ImageVector, name: String, onPick: (String, Bitmap) -> Unit) {
-    // 选择时才捕获位图——onClick 非 Composable，改由本 Composable 预捕获
-    val captured = captureVectorBitmap(icon)
+    // 批 W U18：格子里只留 painter，点了才渲染成位图——原先每个可见格子都预先捕获一张 96×96 的位图
+    val painter = rememberVectorPainter(icon)
     Box(
         Modifier.fillMaxWidth().padding(4.dp).clip(OptShapes.small)
-            .clickable { onPick(name, captured) }.padding(12.dp),
+            .clickable { onPick(name, renderVectorBitmap(painter)) }.padding(12.dp),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(painter, contentDescription = null, modifier = Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
