@@ -289,20 +289,48 @@ object IconRedrawEngine {
         return fg.toFloat() / pixels.size
     }
 
+    /** 输出画布上源图要画进的矩形（像素）。 */
+    data class OutRect(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+        val width: Float get() = right - left
+        val height: Float get() = bottom - top
+    }
+
     /**
-     * 渲染并输出标准尺寸（96x96）：应用缩放比例 + 偏移 + 圆角裁剪。
+     * 源图在输出画布上的落位（批 W2，U30）：在「outSize × scale」的正方形里放得下的最大等比矩形，
+     * 居中之后再加偏移。此前是把源图拉伸进这个正方形，宽条或竖条形的上传图会变形（只有真正进入重绘的
+     * 非方形输入才会碰到；规则库图标不经过这里）。正方形输入的结果与原先逐像素相同。
+     * 缩到不足 1px 的边至少给 1px；源图宽高读不出来时按正方形处理。
+     */
+    internal fun fitRect(srcW: Int, srcH: Int, outSize: Int, scale: Float, offsetX: Float, offsetY: Float): OutRect {
+        val box = outSize * scale
+        val w: Float
+        val h: Float
+        if (srcW <= 0 || srcH <= 0 || srcW == srcH) {
+            w = box; h = box
+        } else {
+            val k = minOf(box / srcW, box / srcH)
+            w = maxOf(srcW * k, 1f)
+            h = maxOf(srcH * k, 1f)
+        }
+        val left = (outSize - w) / 2f + offsetX
+        val top = (outSize - h) / 2f + offsetY
+        return OutRect(left, top, left + w, top + h)
+    }
+
+    /**
+     * 渲染并输出标准尺寸（96x96）：应用缩放比例 + 偏移 + 圆角裁剪。源图保持宽高比（见 [fitRect]），
+     * 圆角裁剪跟着实际落位的矩形走。
      */
     private fun renderToOutput(source: Bitmap, params: RedrawParams): Bitmap {
         val output = Bitmap.createBitmap(OUTPUT_SIZE, OUTPUT_SIZE, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
-        val scaledW = (OUTPUT_SIZE * params.scale).toFloat()
-        val scaledH = (OUTPUT_SIZE * params.scale).toFloat()
-        val left = (OUTPUT_SIZE - scaledW) / 2f + params.offsetX
-        val top = (OUTPUT_SIZE - scaledH) / 2f + params.offsetY
-        val right = left + scaledW
-        val bottom = top + scaledH
+        val rect = fitRect(source.width, source.height, OUTPUT_SIZE, params.scale, params.offsetX, params.offsetY)
+        val left = rect.left
+        val top = rect.top
+        val right = rect.right
+        val bottom = rect.bottom
 
         if (params.radius > 0f) {
             val path = android.graphics.Path()
