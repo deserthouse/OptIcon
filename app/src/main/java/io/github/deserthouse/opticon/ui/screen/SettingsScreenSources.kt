@@ -426,6 +426,10 @@ internal fun SourceSection(
                 // ME-10: row reads as name + selection + overflow; edit/delete
                 // moved into the menu (delete keeps its O-4 confirm dialog).
                 var rowMenuOpen by remember(source.id) { mutableStateOf(false) }
+                // 批 W8（2026-11-30 审查）：内置源的介绍与项目主页收进「⋮」菜单——那两三行是读一次就够的
+                // 静态说明，常驻在列表里把「当前源 / 最近同步 / 要处理的问题」挤到下面。自定义源照旧显示。
+                val builtin = PreferenceManager.isBuiltinSource(source.id)
+                val builtinLink = if (builtin) getSourceDescription(source)?.split("\n")?.lastOrNull()?.takeIf { it.startsWith("http") } else null
                 Row(Modifier.fillMaxWidth()
                     .selectable(selected = activeId == source.id, role = Role.RadioButton) { onSelect(source.id) }
                     .padding(vertical = 6.dp, horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -433,8 +437,14 @@ internal fun SourceSection(
                     Text(getSourceDisplayName(source), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f),
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Box {
-                        IconButton(onClick = { rowMenuOpen = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.cd_more_options), Modifier.size(18.dp)) }
+                    IconButton(onClick = { rowMenuOpen = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.cd_more_options), Modifier.size(18.dp)) }
                         DropdownMenu(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {
+                            if (builtinLink != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.source_project_page)) },
+                                    onClick = { rowMenuOpen = false; ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(builtinLink))) }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.cd_edit_source)) },
                                 onClick = { rowMenuOpen = false; onEditSource(source) }
@@ -448,7 +458,7 @@ internal fun SourceSection(
                 }
                 // Description + link (aligned under the row text: 16dp indent
                 // + radio 48dp touch target)
-                val description = getSourceDescription(source)
+                val description = if (builtin) null else getSourceDescription(source)
                 // 待确认格式的源（修复批 X-02）：两个列表都显示，带提示等用户选定格式
                 val needsFormat = source.format == SourceFormat.UNSPECIFIED
                 if (needsFormat || description != null) {

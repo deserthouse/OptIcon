@@ -599,9 +599,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                                 .map { it.packageName.toString() }
                                 .filter { it != ctx.packageName }
                             PicpEngine.prefetchForInstalled(ctx, installed,
-                                onProgress = { done, total ->
-                                    _picpSyncStatus.value = ctx.getString(io.github.deserthouse.opticon.R.string.sync_picp_icons, done, total)
-                                },
                                 onDone = { downloaded ->
                                     _picpSyncStatus.value = ctx.getString(io.github.deserthouse.opticon.R.string.sync_picp_done, end.count, downloaded)
                                     _picpSyncing.value = false

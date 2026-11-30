@@ -759,13 +759,13 @@ d15() {  # 内置应用图标源（完美图标补全计划）从同步入口做
   [ -n "${sx:-}" ] || { check "D15 进入应用图标源分区" false; return; }
   clear_logs
   as input tap "$sx" "$sy"
-  # 上限 30 分钟。成功的状态行是「Synced N packages, M icons cached」；进度文案里没有 Synced 这个词
-  local st; st=$(wait_status "$ty" "Synced |PICP sync failed|Failed to download PICP|Fetch failed|previous library kept|exceeds the size limit" 1800)
+  # 上限 30 分钟。成功的状态行是「Icon library synced: N icons, M of your apps covered」（批 W U15 换了说法）；进度文案里没有 synced 这个词
+  local st; st=$(wait_status "$ty" "Icon library synced|PICP sync failed|Failed to download PICP|Fetch failed|previous library kept|exceeds the size limit" 1800)
   note "D15 内置应用图标源同步的状态行" "$st"
   shot d15-01-after
   local pkgs icons
-  pkgs=$(printf '%s' "$st" | sed -n 's/.*Synced \([0-9][0-9]*\) packages,.*/\1/p')
-  icons=$(printf '%s' "$st" | sed -n 's/.*packages, \([0-9][0-9]*\) icons cached.*/\1/p')
+  pkgs=$(printf '%s' "$st" | sed -n 's/.*Icon library synced: \([0-9][0-9]*\) icons,.*/\1/p')
+  icons=$(printf '%s' "$st" | sed -n 's/.*icons, \([0-9][0-9]*\) of your apps covered.*/\1/p')
   if [ -z "$pkgs" ] || [ -z "$icons" ]; then
     check "D15 内置源真实同步成功（状态行带包数与图标数）" false
     save_logs d15-failed
@@ -774,7 +774,7 @@ d15() {  # 内置应用图标源（完美图标补全计划）从同步入口做
   check "D15 内置源真实同步成功（状态行带包数与图标数）" true
   check "D15 包数与图标数都不是 0" test "$pkgs" -gt 0 -a "$icons" -gt 0
   # 状态行说得对不对，以磁盘为准：索引随图标目录一起切换进来（icons/index.txt），包数应当与状态行一致。
-  # 「N icons cached」是已安装应用里在索引中有图标的个数，不是落盘的 PNG 数，所以不对 PNG 计数。
+  # 「M of your apps covered」是已安装应用里在索引中有图标的个数，不是落盘的 PNG 数，所以不对 PNG 计数。
   # 引擎在同步成功时不打日志（「PICP index source」只在读取路径、且索引不在规范位置时才打），所以不拿日志当证据；
   # PicpEngine 在同步路径上只打警告，一条都没有才算干净。
   check "D15 图标库索引随同步落盘（icons/index.txt）" su_ "test -s $P/files/picp/icons/index.txt"

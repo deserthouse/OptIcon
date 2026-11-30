@@ -223,11 +223,18 @@ fun AppDetailScreen(
             Spacer(Modifier.height(8.dp))
 
             // ═══ ① RESULT PREVIEW ═══
-            PreviewCard(
-                state.previewBitmap, state.previewMode, state.previewState, viewModel::togglePreviewMode,
-                sourceTag = state.hitSource.name
-            )
-            Spacer(Modifier.height(OptSpacing.cardGap))
+            // 批 W8（2026-11-30 审查）：未启用时做不出预览（AppDetailViewModel 在未启用时把预览位图置空），
+            // 顶上却留着一大块只显示问号的状态栏，当下能做的事是下面的开关——未启用时整张预览卡不显示，
+            // 启用后出现。与下面几段一样走 AnimatedVisibility。
+            AnimatedVisibility(visible = state.methodEnabled) {
+                Column {
+                    PreviewCard(
+                        state.previewBitmap, state.previewMode, state.previewState, viewModel::togglePreviewMode,
+                        sourceTag = stringResource(hitLevelRes(state.hitSource))   // 批 W U10：不再显示枚举名（ADAPTIVE 这类）
+                    )
+                    Spacer(Modifier.height(OptSpacing.cardGap))
+                }
+            }
 
             // ═══ ② ENABLE + SOURCE SUMMARY ═══
             Card(shape = OptShapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {

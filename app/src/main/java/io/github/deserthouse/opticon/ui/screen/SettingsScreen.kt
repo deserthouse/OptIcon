@@ -34,7 +34,6 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.automirrored.rounded.Launch
 import androidx.compose.material.icons.rounded.Translate
@@ -345,29 +344,6 @@ fun SettingsScreen(navController: NavController, viewModel: SettingsViewModel = 
                         },
                         onDismiss = { showLangSheet = false }
                     )
-                }
-                // Predictive back gesture preview is a system capability that
-                // only exists on Android 13+; on 12 the option degrades to a
-                // plain back press (harmless). Be honest per OS version.
-                val predictiveSupported = android.os.Build.VERSION.SDK_INT >= 33
-                var showPredictiveDialog by remember { mutableStateOf(false) }
-                SettingItem(
-                    Icons.Rounded.Gesture,
-                    stringResource(R.string.predictive_back),
-                    stringResource(if (predictiveSupported) R.string.predictive_back_desc else R.string.predictive_back_desc_legacy),
-                    onClick = if (predictiveSupported) ({ showPredictiveDialog = true }) else null
-                ) {
-                    if (predictiveSupported) {
-                        Text(stringResource(R.string.enabled_label), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    } else {
-                        Text(stringResource(R.string.na_label), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                if (showPredictiveDialog) {
-                    AlertDialog(onDismissRequest = { showPredictiveDialog = false },
-                        title = { Text(stringResource(R.string.predictive_back_dialog_title)) },
-                        text = { Text(stringResource(R.string.predictive_back_dialog_text)) },
-                        confirmButton = { TextButton(onClick = { showPredictiveDialog = false }) { Text(stringResource(R.string.ok_label)) } })
                 }
             }
 

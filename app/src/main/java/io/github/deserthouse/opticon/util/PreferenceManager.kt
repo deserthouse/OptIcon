@@ -34,7 +34,6 @@ object PreferenceManager {
     private const val KEY_GLOBAL_VERBOSE_LOG = "global_verbose_log"
     private const val KEY_AUTO_LIB_UPDATE = "auto_lib_update"
     private const val KEY_PICP_SIZE_CONFIRMED = "picp_size_confirmed"
-    private const val KEY_GLOBAL_PREDICTIVE_BACK = "global_predictive_back"
     private const val KEY_GLOBAL_DYNAMIC_COLOR = "global_dynamic_color"
     private const val KEY_GLOBAL_SHOW_TUNING = "global_show_tuning"
     private const val KEY_EMOJI_UNLOCKED = "emoji_unlocked"
@@ -385,13 +384,6 @@ object PreferenceManager {
 
     fun setTuningOptionsVisible(visible: Boolean) {
         prefs?.edit { putBoolean(KEY_GLOBAL_SHOW_TUNING, visible) }
-    }
-
-    fun isPredictiveBackEnabled(): Boolean =
-        prefs?.getBoolean(KEY_GLOBAL_PREDICTIVE_BACK, true) ?: true
-
-    fun setPredictiveBackEnabled(enabled: Boolean) {
-        prefs?.edit { putBoolean(KEY_GLOBAL_PREDICTIVE_BACK, enabled) }
     }
 
     // ━━━ 彩蛋 ━━━
