@@ -1,5 +1,6 @@
 package io.github.deserthouse.opticon.engine.publish
 
+import io.github.deserthouse.opticon.engine.BakeRecipe
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
@@ -162,7 +163,8 @@ class PublishCore(
             try {
                 File(opsDir, "${op.opId}.json").delete()
                 if (metaDetail != null) {
-                    File(bakedDir, "${op.pkg}.meta").writeText(metaDetail)
+                    // 批 W3：meta 记成 JSON，带上烘焙配方版本（升级后据此判断哪些图标要重做）
+                    File(bakedDir, "${op.pkg}.meta").writeText(BakeRecipe.metaText(metaDetail))
                 }
                 op.backupPath?.let { File(it).delete() }
                 op.sharedBackupPath?.let { File(it).delete() }

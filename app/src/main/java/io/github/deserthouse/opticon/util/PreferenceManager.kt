@@ -180,6 +180,17 @@ object PreferenceManager {
         emptySet()
     }
 
+    /** 批 W3：全部「已启用自定义图标」的包名（遍历已提交配置时用）。按字典序，结果稳定。 */
+    fun enabledPackages(): List<String> = try {
+        val out = ArrayList<String>()
+        prefs?.all?.forEach { (k, v) ->
+            if (k.startsWith(KEY_METHOD_ENABLED_PREFIX) && v == true) out.add(k.removePrefix(KEY_METHOD_ENABLED_PREFIX))
+        }
+        out.sorted()
+    } catch (_: Exception) {
+        emptyList()
+    }
+
     // 键名访问器：批量写入与逐键方法必须保持同一拼写
     fun keyStrategy(pkg: String) = "strategy_$pkg"
     fun keyMethodEnabled(pkg: String) = "$KEY_METHOD_ENABLED_PREFIX$pkg"
