@@ -230,6 +230,9 @@ https://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="source_url_label">URL</string>
     <string name="source_description_label">描述</string>
     <string name="source_url_placeholder">https://example.com/</string>
+    <string name="source_url_error_whitespace">地址里不能有空格</string>
+    <string name="source_url_error_not_https">地址必须以 https:// 开头</string>
+    <string name="source_url_error_no_host">https:// 后面缺少主机名</string>
     <string name="add_btn">添加</string>
     <string name="cancel_btn">取消</string>
     <string name="save_btn">保存</string>

@@ -231,6 +231,9 @@ https://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="source_url_label">URL</string>
     <string name="source_description_label">Description</string>
     <string name="source_url_placeholder">https://example.com/</string>
+    <string name="source_url_error_whitespace">The address cannot contain spaces</string>
+    <string name="source_url_error_not_https">The address must start with https://</string>
+    <string name="source_url_error_no_host">The address is missing a host name after https://</string>
     <string name="add_btn">Add</string>
     <string name="cancel_btn">Cancel</string>
     <string name="save_btn">Save</string>

@@ -52,10 +52,12 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import io.github.deserthouse.opticon.BuildConfig
 import io.github.deserthouse.opticon.R
 import io.github.deserthouse.opticon.domain.SourceFormat
 import io.github.deserthouse.opticon.ui.theme.OptShapes
 import io.github.deserthouse.opticon.util.PreferenceManager
+import io.github.deserthouse.opticon.util.SourceUrl
 
 /** 订阅源管理与致谢组件（Q20 拆分自 SettingsScreen.kt）。 */
 
@@ -157,6 +159,23 @@ internal fun SourceFormatPicker(
  */
 private val SourceDialogProperties = DialogProperties(decorFitsSystemWindows = false)
 
+/**
+ * 地址输入框：空着不算错（只是不能提交）；别的不通过在输入框下方给出原因（批 W U14）。
+ * 调试包放行回环地址上的明文（设备验证套件靠它添加本机测试源），正式包只认 https。
+ */
+private fun shownUrlProblem(check: SourceUrl.Checked): SourceUrl.Problem? =
+    (check as? SourceUrl.Checked.Invalid)?.problem?.takeIf { it != SourceUrl.Problem.EMPTY }
+
+@Composable
+private fun urlErrorLabel(problem: SourceUrl.Problem): String = stringResource(
+    when (problem) {
+        SourceUrl.Problem.WHITESPACE -> R.string.source_url_error_whitespace
+        SourceUrl.Problem.NOT_HTTPS -> R.string.source_url_error_not_https
+        // NO_HOST；EMPTY 不显示原因，不会走到这里
+        else -> R.string.source_url_error_no_host
+    }
+)
+
 @Composable
 internal fun AddSourceDialog(onDismiss: () -> Unit, onConfirm: (String, String, String, SourceFormat) -> Unit) {
     // 修复批（X-10）：输入用可保存的状态——界面重建（转屏等）不丢；内容区可滚动。
@@ -166,6 +185,8 @@ internal fun AddSourceDialog(onDismiss: () -> Unit, onConfirm: (String, String, 
     // V3 (batch SYNC): format is mandatory — the URL does not determine the
     // payload, so nothing is guessed; save stays disabled until chosen.
     var format by rememberSaveable { mutableStateOf<SourceFormat?>(null) }
+    val urlCheck = SourceUrl.check(url, allowLoopbackHttp = BuildConfig.DEBUG)
+    val urlError = shownUrlProblem(urlCheck)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -186,6 +207,8 @@ internal fun AddSourceDialog(onDismiss: () -> Unit, onConfirm: (String, String, 
                     label = { Text(stringResource(R.string.source_url_label)) },
                     placeholder = { Text(stringResource(R.string.source_url_placeholder)) },
                     singleLine = true,
+                    isError = urlError != null,
+                    supportingText = urlError?.let { problem -> { Text(urlErrorLabel(problem)) } },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
@@ -201,8 +224,10 @@ internal fun AddSourceDialog(onDismiss: () -> Unit, onConfirm: (String, String, 
         },
         confirmButton = {
             TextButton(
-                onClick = { format?.let { onConfirm(name, url, desc, it) } },
-                enabled = name.isNotBlank() && url.isNotBlank() && format != null
+                onClick = {
+                    format?.let { f -> (urlCheck as? SourceUrl.Checked.Ok)?.let { onConfirm(name, it.url, desc, f) } }
+                },
+                enabled = name.isNotBlank() && urlCheck is SourceUrl.Checked.Ok && format != null
             ) { Text(stringResource(R.string.add_btn)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel_btn)) } }
@@ -224,6 +249,9 @@ internal fun EditSourceDialog(
     var format by rememberSaveable(source.id) {
         mutableStateOf<SourceFormat?>(source.format.takeUnless { it == SourceFormat.UNSPECIFIED })
     }
+    // 批 W U14：地址必须合法才能保存 / 复制为自定义源（旧版存进来的明文地址会在这里被要求改正）
+    val urlCheck = SourceUrl.check(url, allowLoopbackHttp = BuildConfig.DEBUG)
+    val urlError = shownUrlProblem(urlCheck)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -256,6 +284,8 @@ internal fun EditSourceDialog(
                     label = { Text(stringResource(R.string.source_url_label)) },
                     singleLine = true,
                     readOnly = isBuiltin,
+                    isError = urlError != null,
+                    supportingText = urlError?.let { problem -> { Text(urlErrorLabel(problem)) } },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
@@ -277,19 +307,22 @@ internal fun EditSourceDialog(
         },
         confirmButton = {
             if (isBuiltin) {
-                TextButton(onClick = {
-                    format?.let { onCopyToCustom(name, url, desc, it) }
-                }) {
+                TextButton(
+                    onClick = {
+                        format?.let { f -> (urlCheck as? SourceUrl.Checked.Ok)?.let { onCopyToCustom(name, it.url, desc, f) } }
+                    },
+                    enabled = urlCheck is SourceUrl.Checked.Ok
+                ) {
                     Text(stringResource(R.string.copy_to_custom), color = MaterialTheme.colorScheme.primary)
                 }
             } else {
                 TextButton(
                     onClick = {
-                        format?.let {
-                            if (name.isNotBlank() && url.isNotBlank()) onConfirm(source.id, name, url, desc, it)
+                        format?.let { f ->
+                            (urlCheck as? SourceUrl.Checked.Ok)?.let { if (name.isNotBlank()) onConfirm(source.id, name, it.url, desc, f) }
                         }
                     },
-                    enabled = name.isNotBlank() && url.isNotBlank() && format != null
+                    enabled = name.isNotBlank() && urlCheck is SourceUrl.Checked.Ok && format != null
                 ) { Text(stringResource(R.string.save_btn)) }
             }
         },

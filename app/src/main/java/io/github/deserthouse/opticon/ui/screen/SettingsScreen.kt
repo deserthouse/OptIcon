@@ -74,6 +74,7 @@ import androidx.navigation.NavController
 import io.github.deserthouse.opticon.BuildConfig
 import io.github.deserthouse.opticon.R
 import io.github.deserthouse.opticon.util.PreferenceManager
+import io.github.deserthouse.opticon.util.SdkGates
 import io.github.deserthouse.opticon.ui.theme.OptShapes
 import io.github.deserthouse.opticon.ui.viewmodel.SettingsViewModel
 
@@ -221,43 +222,47 @@ fun SettingsScreen(navController: NavController, viewModel: SettingsViewModel = 
 
 
             // ── 通知图标样式（模块对 shade 的行为） ──
-            SectionTitle(stringResource(R.string.notif_style_section))
-            SettingsCard {
-                var showShadeSheet by remember { mutableStateOf(false) }
-                val shadeModeLabel = when (shadeAppIconMode) {
-                    "notif" -> stringResource(R.string.shade_mode_notif)
-                    "pref" -> stringResource(R.string.shade_mode_pref)
-                    else -> stringResource(R.string.shade_mode_app)
+            // 批 W U28：这一项对应的 hook 只在 Android 17 上存在（NotificationIconStyleProviderImpl
+            // .shouldShowAppIcon，17 以下装不上），低版本上显示出来只会误导——整个分区不渲染，偏好照旧保留。
+            if (SdkGates.showShadeIconRow(android.os.Build.VERSION.SDK_INT)) {
+                SectionTitle(stringResource(R.string.notif_style_section))
+                SettingsCard {
+                    var showShadeSheet by remember { mutableStateOf(false) }
+                    val shadeModeLabel = when (shadeAppIconMode) {
+                        "notif" -> stringResource(R.string.shade_mode_notif)
+                        "pref" -> stringResource(R.string.shade_mode_pref)
+                        else -> stringResource(R.string.shade_mode_app)
+                    }
+                    SettingItem(
+                        // A-3: notifications glyph for the shade-icons row — the
+                        // puzzle piece stays unique to the LSPosed status card.
+                        Icons.Rounded.Notifications,
+                        stringResource(R.string.shade_icon_title),
+                        stringResource(R.string.shade_icon_desc),
+                        onClick = { showShadeSheet = true }
+                    ) {
+                        Text(
+                            shadeModeLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (showShadeSheet) {
+                        RadioSheet(
+                            title = stringResource(R.string.shade_icon_title),
+                            selected = shadeAppIconMode,
+                            options = listOf(
+                                RadioOption("app", stringResource(R.string.shade_mode_app), stringResource(R.string.shade_mode_app_desc)),
+                                RadioOption("notif", stringResource(R.string.shade_mode_notif), stringResource(R.string.shade_mode_notif_desc)),
+                                RadioOption("pref", stringResource(R.string.shade_mode_pref), stringResource(R.string.shade_mode_pref_desc))
+                            ),
+                            onSelect = { viewModel.setShadeAppIconMode(it); showShadeSheet = false },
+                            onDismiss = { showShadeSheet = false }
+                        )
+                    }
                 }
-                SettingItem(
-                    // A-3: notifications glyph for the shade-icons row — the
-                    // puzzle piece stays unique to the LSPosed status card.
-                    Icons.Rounded.Notifications,
-                    stringResource(R.string.shade_icon_title),
-                    stringResource(R.string.shade_icon_desc),
-                    onClick = { showShadeSheet = true }
-                ) {
-                    Text(
-                        shadeModeLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                if (showShadeSheet) {
-                    RadioSheet(
-                        title = stringResource(R.string.shade_icon_title),
-                        selected = shadeAppIconMode,
-                        options = listOf(
-                            RadioOption("app", stringResource(R.string.shade_mode_app), stringResource(R.string.shade_mode_app_desc)),
-                            RadioOption("notif", stringResource(R.string.shade_mode_notif), stringResource(R.string.shade_mode_notif_desc)),
-                            RadioOption("pref", stringResource(R.string.shade_mode_pref), stringResource(R.string.shade_mode_pref_desc))
-                        ),
-                        onSelect = { viewModel.setShadeAppIconMode(it); showShadeSheet = false },
-                        onDismiss = { showShadeSheet = false }
-                    )
-                }
+                Spacer(Modifier.height(8.dp))
             }
-            Spacer(Modifier.height(8.dp))
             SettingsCard {
                 val forceMonoUnknown by viewModel.forceMonoUnknown.collectAsState()
                 // D2: the "policy unreadable" hint lives in the supporting
