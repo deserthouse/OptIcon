@@ -531,10 +531,11 @@ object PreferenceManager {
     fun setActiveAniaSourceId(id: String) { prefs?.edit { putString(KEY_ACTIVE_ANIA_SOURCE, id) } }
     fun setActivePicpSourceId(id: String) { prefs?.edit { putString(KEY_ACTIVE_PICP_SOURCE, id) } }
 
-    fun getSourceUrl(id: String): String? {
-        return (BUILTIN_ANIA_SOURCES + BUILTIN_PICP_SOURCES + getCustomSources())
-            .find { it.id == id }?.url
-    }
+    fun getSourceUrl(id: String): String? = findSource(id)?.url
+
+    /** 批 W1：按 id 找源（内置或自定义）。同步入口修复格式时要读它的名字、地址、描述。 */
+    fun findSource(id: String): SubscriptionSource? =
+        (BUILTIN_ANIA_SOURCES + BUILTIN_PICP_SOURCES + getCustomSources()).find { it.id == id }
 
     // ━━━ 自定义源 ━━━
 

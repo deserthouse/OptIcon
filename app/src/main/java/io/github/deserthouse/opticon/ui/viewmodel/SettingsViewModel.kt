@@ -422,6 +422,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                             _aniaSyncFailed.value = false
                             _aniaSyncStatus.value = r.errorMessage
                                 ?: ctx.getString(io.github.deserthouse.opticon.R.string.sync_failed)
+                        } else if (r.formatRepaired != null) {
+                            // 批 W1：源的实际格式与登记不符，已经改好。不是失败——提示去另一个列表里同步，
+                            // 列表与选中项跟着刷新（源离开通知图标源列表时选中项已回到内置源）
+                            _aniaSyncFailed.value = false
+                            _aniaSyncStatus.value = r.errorMessage
+                                ?: ctx.getString(io.github.deserthouse.opticon.R.string.sync_failed)
+                            refreshSources()
                         } else if (!r.success) {
                             _aniaSyncFailed.value = true
                             _aniaSyncStatus.value = r.errorMessage

@@ -323,6 +323,7 @@ https://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="sync_no_source">No source selected</string>
     <string name="sync_invalid_data">Invalid data from source</string>
     <string name="sync_storage_full">Not enough storage space — free some space and sync again</string>
+    <string name="sync_source_is_picp">This source is actually a PICP archive. Its format has been fixed — sync it under App Icon Sources</string>
     <string name="sync_download_failed">Download failed — check network or switch source</string>
     <string name="sync_anip_done">ANIP synced %1$d rule icons</string>
     <string name="sync_anip_uptodate">Already up to date (%1$d icons)</string>

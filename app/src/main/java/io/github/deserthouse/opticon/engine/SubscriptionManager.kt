@@ -52,6 +52,40 @@ object SubscriptionManager {
      *  渲染本身在设备上验证。 */
     internal var svgRasterizer: AnipSnapshotBuilder.IconRasterizer = SvgRasterizer
 
+    /** 旧版规则源下载的上限（批 W1），与归档相同。 */
+    internal const val LEGACY_MAX_BYTES: Long = 64L * 1024 * 1024
+
+    /** 旧版规则源的取字节（批 W1）：带上限、带进度；正文更长时截断并把读到的给回去——内容要是别的
+     *  格式（zip），截断了也能按开头认出来。单测注入不联网的实现。 */
+    internal var legacyFetch: (url: String, onProgress: ((Long, Long) -> Unit)?) -> NetworkExecutor.HeadFetch? =
+        { url, p -> NetworkExecutor.fetchBytesHead(url, LEGACY_MAX_BYTES, p) }
+
+    /** 同步入口看到的源登记（批 W1）。生产读偏好；单测换成内存实现。 */
+    internal interface SourceRegistry {
+        fun activeAniaSourceId(): String
+        fun url(id: String): String?
+        fun format(id: String): SourceFormat?
+        /** 自定义源才参与格式修复——内置源的格式是固定的。 */
+        fun isCustom(id: String): Boolean
+        /** 把源登记的格式改成 [to]。走既有的写路径：选中项的校正一并做（源离开通知图标源列表时回到内置源）。 */
+        fun repairFormat(id: String, from: SourceFormat, to: SourceFormat)
+    }
+
+    private object PrefRegistry : SourceRegistry {
+        override fun activeAniaSourceId(): String = PreferenceManager.getActiveAniaSourceId()
+        override fun url(id: String): String? = PreferenceManager.getSourceUrl(id)
+        override fun format(id: String): SourceFormat? = PreferenceManager.getSourceFormat(id)
+        override fun isCustom(id: String): Boolean =
+            !PreferenceManager.isBuiltinSource(id) && PreferenceManager.findSource(id) != null
+        override fun repairFormat(id: String, from: SourceFormat, to: SourceFormat) {
+            val source = PreferenceManager.findSource(id) ?: return
+            PreferenceManager.updateCustomSource(source.id, source.name, source.url, source.description, to)
+            TraceLogger.i(TAG, "source format repaired: id=${source.id} ${from.name} -> ${to.name} (payload says so)")
+        }
+    }
+
+    internal var registry: SourceRegistry = PrefRegistry
+
     data class SyncResult(
         val success: Boolean,
         val iconCount: Int = 0,
@@ -64,7 +98,9 @@ object SubscriptionManager {
         /** 规则库快照的版本标签（来自上游官方发布通道；整库归档没有）。 */
         val tag: String? = null,
         /** 上游这个版本的发布时间（毫秒时间戳）；没有版本可报时为 0。 */
-        val versionTime: Long = 0L
+        val versionTime: Long = 0L,
+        /** 源登记的格式与内容不符，已经改好（批 W1）。非空时 [errorMessage] 是给用户的说明，不是失败。 */
+        val formatRepaired: SourceFormat? = null
     )
 
     /** Pre-V3 url-prefix heuristic, kept ONLY as the fallback for legacy
@@ -76,7 +112,7 @@ object SubscriptionManager {
      *  同步后的收尾（旧版规则文件要不要导入）必须用同一个判断。 */
     fun resolveFormat(sourceFormat: SourceFormat?, url: String): SourceFormat =
         sourceFormat
-            ?: PreferenceManager.getSourceFormat(PreferenceManager.getActiveAniaSourceId())
+            ?: registry.format(registry.activeAniaSourceId())
             ?: legacyRoute(url)
 
     /**
@@ -120,9 +156,25 @@ object SubscriptionManager {
         sourceFormat: SourceFormat?,
         onProgress: ((String) -> Unit)?,
         onResult: (SyncResult) -> Unit
+    ) = syncHoldingGate(context, sourceUrl, sourceFormat, onProgress, onResult, allowRepair = true)
+
+    /**
+     * [allowRepair]：这一次同步里还能不能修源的格式——修过一次之后按新格式重进，不再修（不会来回改）。
+     *
+     * 格式修复（批 W1）：0.19.6 的一次性迁移把不在 ANIP 基址下的自定义源一律记成「旧版 JSON」，包括 zip
+     * 形式的应用图标源；这些源同步时把 zip 当文本下载、报「数据无效」，只能手动编辑格式。现在按下载到的
+     * 内容认：认得出就改登记的格式，认不出不改、照旧如实报。只对自定义源做，内置源的格式是固定的。
+     */
+    private fun syncHoldingGate(
+        context: Context,
+        sourceUrl: String?,
+        sourceFormat: SourceFormat?,
+        onProgress: ((String) -> Unit)?,
+        onResult: (SyncResult) -> Unit,
+        allowRepair: Boolean
     ) {
-        val activeId = PreferenceManager.getActiveAniaSourceId()
-        val url = sourceUrl ?: PreferenceManager.getSourceUrl(activeId)
+        val activeId = registry.activeAniaSourceId()
+        val url = sourceUrl ?: registry.url(activeId)
         if (url == null) {
             onResult(SyncResult(false, errorMessage = context.txt(R.string.sync_no_source)))
             return
@@ -132,24 +184,33 @@ object SubscriptionManager {
             onResult(SyncResult(false, errorMessage = context.txt(R.string.sync_format_unspecified)))
             return
         }
+        val repairableId = activeId.takeIf { allowRepair && registry.isCustom(it) }
 
         onProgress?.invoke(context.txt(R.string.sync_preparing))
 
         // ANIP source (bundle → snapshot) — resource-sync, no base64 JSON
         if (format == SourceFormat.ANIP_BUNDLE) {
             onProgress?.invoke(context.txt(R.string.sync_fetching_manifests))
+            // 自定义源：下载归档时顺手认内容。同步要是被拒（归档不是 ANIP 资源包），归档在返回前就删了，
+            // 事后没地方看它是什么——所以记在取字节这一层。
+            val sniffer = if (repairableId != null) SniffingAccess(releaseAccess ?: AnipSync.NetworkAccess) else null
             val outcome = AnipSync.syncDetailed(
                 File(context.filesDir, IconLibEngine.CACHE_DIR_ACCESSIBLE),
                 onProgress,
                 context,
                 // 修复批 X-17：自定义「ANIP 资源包」地址从此真的被使用
                 AnipSync.archiveUrlFor(url),
-                access = releaseAccess,
+                access = sniffer ?: releaseAccess,
                 rasterizer = svgRasterizer,
                 manifestUrl = anipManifestOverride() ?: AnipReleaseChannel.MANIFEST_URL,
                 fallbackArchiveUrl = anipArchiveOverride()
             )
             if (outcome.count <= 0) {
+                // 归档其实是 PICP 整库包：登记改过来，提示去应用图标源里同步（不在这里下几百 MB）
+                if (repairableId != null && sniffer?.kind == PayloadKind.PICP_ZIPBALL) {
+                    onResult(repairSourceFormat(context, repairableId, format, SourceFormat.PICP_ZIPBALL))
+                    return
+                }
                 // 没下到、下到了但用不了、本地出了状况——三种原因各有各的提示
                 onResult(
                     SyncResult(
@@ -191,16 +252,36 @@ object SubscriptionManager {
         }
 
         onProgress?.invoke(context.txt(R.string.sync_downloading))
-        val json = NetworkExecutor.fetchStringSync(url) { downloaded, total ->
+        val fetch = legacyFetch(url) { downloaded, total ->
             val kb = downloaded / 1024
             val text = if (total > 0) "$kb / ${total / 1024} KB (${downloaded * 100 / total} %)" else "$kb KB"
             onProgress?.invoke(context.txt(R.string.sync_downloading_progress, text))
         }
 
-        if (json == null) {
+        if (fetch == null) {
             onResult(SyncResult(false, errorMessage = context.txt(R.string.sync_download_failed)))
             return
         }
+
+        // 登记成旧版 JSON，内容却是 zip：按内容改登记的格式
+        val kind = PayloadSniffer.sniff(fetch.bytes)
+        if (repairableId != null && (kind == PayloadKind.PICP_ZIPBALL || kind == PayloadKind.ANIP_BUNDLE)) {
+            val actual = kind.asSourceFormat()
+            if (actual == SourceFormat.PICP_ZIPBALL) {
+                onResult(repairSourceFormat(context, repairableId, format, actual))
+                return
+            }
+            registry.repairFormat(repairableId, format, actual)
+            // 其实是 ANIP 资源包：格式已改好，当次同步按新格式做完
+            syncHoldingGate(context, sourceUrl, actual, onProgress, onResult, allowRepair = false)
+            return
+        }
+        if (fetch.truncated) {
+            // 超过上限：与带上限的取字节同一个结局
+            onResult(SyncResult(false, errorMessage = context.txt(R.string.sync_download_failed)))
+            return
+        }
+        val json = fetch.bytes.toString(Charsets.UTF_8)
 
         val iconCount = validateAndCountIcons(json)
         if (iconCount <= 0) {
@@ -216,6 +297,31 @@ object SubscriptionManager {
         onProgress?.invoke(context.txt(R.string.sync_saving, iconCount))
         saveRules(context, json, iconCount)
         onResult(SyncResult(true, iconCount = iconCount, wasChanged = true))
+    }
+
+    /** 下载归档时顺手识别内容（批 W1）。只包 fetchToFile——清单那一步不认。 */
+    private class SniffingAccess(inner: AnipReleaseChannel.Access) : AnipReleaseChannel.Access {
+        var kind: PayloadKind? = null
+            private set
+        private val inner: AnipReleaseChannel.Access = inner
+        override fun fetchSmall(url: String, maxBytes: Long): ByteArray? = inner.fetchSmall(url, maxBytes)
+        override fun fetchToFile(url: String, dest: File, maxBytes: Long): Boolean {
+            val ok = inner.fetchToFile(url, dest, maxBytes)
+            if (ok) kind = try { dest.inputStream().use { PayloadSniffer.sniffZip(it) } } catch (_: Exception) { null }
+            return ok
+        }
+    }
+
+    /** 把源登记的格式改过来。结果不算失败：[SyncResult.errorMessage] 是给用户的说明。 */
+    private fun repairSourceFormat(context: Context, id: String, from: SourceFormat, to: SourceFormat): SyncResult {
+        registry.repairFormat(id, from, to)
+        return SyncResult(false, errorMessage = context.txt(R.string.sync_source_is_picp), formatRepaired = to)
+    }
+
+    private fun PayloadKind.asSourceFormat(): SourceFormat = when (this) {
+        PayloadKind.PICP_ZIPBALL -> SourceFormat.PICP_ZIPBALL
+        PayloadKind.ANIP_BUNDLE -> SourceFormat.ANIP_BUNDLE
+        else -> SourceFormat.UNSPECIFIED
     }
 
     private fun validateAndCountIcons(json: String): Int {
