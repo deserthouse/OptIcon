@@ -80,6 +80,31 @@ note() { printf 'NOTE\t%s\t%s\n' "$1" "$2" >> "$RESULTS"; }
 not() { "$@"; [ $? -ne 0 ]; }
 no_node() { not node_xy "$1"; }
 
+# ── 本机测试源的网络路径（2026-11-30） ──
+# 模拟器带着全局代理时，应用访问 127.0.0.1 的请求经代理（本机是 xray）落回宿主机。这条「模拟器网络 ↔ 代理」的路
+# 在突发大块数据下会丢字节：1.8MB 的包在 1440 字节边界处少十来个，限速发送只是把发生率压低（整跑里还是少过 1 个字节），
+# 应用如实报「下载失败」。代理的排除名单、PAC 脚本在这台镜像上都不生效（各试过一次，连接仍由 xray 发起）。
+# 所以用到本机源的场景改走 adb reverse：模拟器的 127.0.0.1:$PORT 直接连到宿主机的测试源（adb 自己的通道，不经过
+# 模拟器网络）；期间先去掉全局代理，否则请求仍会被送进代理。这些场景不需要外网；收尾时把代理写回原值。
+LOCAL_NET_ON=0
+LOCAL_PROXY0=""
+ensure_reverse() { adb -s "$S" reverse "tcp:$PORT" "tcp:$PORT" >/dev/null 2>&1 && adb -s "$S" reverse --list 2>/dev/null | tr -d '\r' | grep -q "tcp:$PORT"; }
+local_net_on() {   # 进入「本机源直连」：反向转发 + 去掉全局代理（原值记在 LOCAL_PROXY0）。已经在里面就什么都不做
+  [ "$LOCAL_NET_ON" = "1" ] && return 0
+  ensure_reverse || { log "adb reverse 没设上（tcp:$PORT）"; return 1; }
+  LOCAL_PROXY0=$(as settings get global http_proxy | tr -d '\r')
+  [ -n "$LOCAL_PROXY0" ] && [ "$LOCAL_PROXY0" != "null" ] || LOCAL_PROXY0=":0"   # 没设过代理时读出来是 null；:0 = 没有代理
+  as settings put global http_proxy :0; sleep 3
+  LOCAL_NET_ON=1   # 代理从这一刻起被改过：下面核对不过也算进去了，退出时照样写回
+  [ "$(as settings get global http_proxy | tr -d '\r')" = ":0" ] || { log "全局代理没去掉"; return 1; }
+}
+local_net_off() {  # 退出「本机源直连」：代理写回原值并核对。没进去过就什么都不做
+  [ "$LOCAL_NET_ON" = "1" ] || return 0
+  as settings put global http_proxy "$LOCAL_PROXY0"; sleep 3
+  LOCAL_NET_ON=0
+  [ "$(as settings get global http_proxy | tr -d '\r')" = "$LOCAL_PROXY0" ] || log "全局代理没有写回原值（应为 $LOCAL_PROXY0）"
+}
+
 # ── 宿主机负载 ──
 # 2026-11-25：宿主机在跑游戏时（CPU 85%）跑套件，虚拟机里的系统界面进程重启后起不来，整轮的失败全是环境造成的。
 # 宿主机持续忙就不跑；确要在这种时候跑，设 SUITE_ALLOW_LOADED_HOST=1。
@@ -127,10 +152,20 @@ host_busy() {  # 退出码 0 = 宿主机忙，原因写进 HOST_BUSY_WHY。先�
 # 先删设备上的旧文件：采集失败时 uiautomator 不写新文件，留着旧的就会读到上一次的画面
 # （2026-11-25 排查点击失效时被它骗过——设备没有焦点窗口，界面树却还是旧的设置页）。
 # 采集也可能挂住（系统被饿着的时候），所以带超时。
+# uiautomator 还会偶发地回一句「null root node」就退出（应用刚起来时最容易碰上；2026-11-30 两轮整跑的 d1 / d3
+# 都因此「找不到界面节点：Settings」，重采一次就好）：几秒内就失败的这种重采，最多三次；等到超时的不再重试
+# （设备已经不正常了，交给调用方）。
 dump() {
-  MSYS_NO_PATHCONV=1 timeout "${DUMP_TIMEOUT:-60}" adb -s "$S" shell "rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml" >/dev/null 2>&1
-  as cat /sdcard/ui.xml > "$OUT/_ui.xml" 2>/dev/null
-  [ -s "$OUT/_ui.xml" ]
+  local try t0
+  for try in 1 2 3; do
+    t0=$(date +%s)
+    MSYS_NO_PATHCONV=1 timeout "${DUMP_TIMEOUT:-60}" adb -s "$S" shell "rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml" >/dev/null 2>&1
+    as cat /sdcard/ui.xml > "$OUT/_ui.xml" 2>/dev/null
+    [ -s "$OUT/_ui.xml" ] && return 0
+    [ $(( $(date +%s) - t0 )) -lt "${DUMP_TIMEOUT:-60}" ] || return 1
+    rm -f "$OUT/_ui.xml"; sleep 1
+  done
+  return 1
 }
 # node_xy 文本或content-desc [第几个] → "x y"；找不到时非零
 node_xy() { python "$DIR/find.py" "$OUT/_ui.xml" "$1" "${2:-0}" 2>/dev/null; }
@@ -306,32 +341,68 @@ device_diag() {  # device_diag 标签：设备状态不对时留现场，报告�
   local d="$OUT/diag-$1" i=0
   while [ -e "$d" ]; do i=$((i+1)); d="$OUT/diag-$1-$i"; done
   mkdir -p "$d"
-  # 取证也有时限：2026-11-29 设了密码没开起来的半启动实例上，这里的采集有一条永远不返回（黑屏时等一个
-  # 不会来的画面），整轮在「留现场」这一步挂了 73 分钟，直到外面的总超时。到点就放弃那一份，还原照常。
+  # 取证也有时限：半启动的实例上采集可能不返回（黑屏时等一个不会来的画面），到点就放弃那一份，还原照常。
   local t="${DIAG_TIMEOUT:-60}"
   # timeout 是外部程序，调不了 as() 这个 shell 函数，这里直接写 adb；也别写成 `timeout N env …`——本机 PATH 上
   # 的 env 不是 coreutils 的那个，包一层之后 adb 的输出全没了（2026-11-29 离线自检抓到）
-  MSYS_NO_PATHCONV=1 timeout "$t" adb -s "$S" shell dumpsys input > "$d/input.txt" 2>&1 &
-  MSYS_NO_PATHCONV=1 timeout "$t" adb -s "$S" shell dumpsys window > "$d/window.txt" 2>&1 &
-  MSYS_NO_PATHCONV=1 timeout "$t" adb -s "$S" shell dumpsys power > "$d/power.txt" 2>&1 &
-  MSYS_NO_PATHCONV=1 timeout "$t" adb -s "$S" shell dumpsys activity activities > "$d/activities.txt" 2>&1 &
-  MSYS_NO_PATHCONV=1 timeout "$t" adb -s "$S" shell dumpsys dropbox > "$d/dropbox.txt" 2>&1 &
-  timeout "$t" adb -s "$S" logcat -d -b all -v time -t 4000 > "$d/logcat.txt" 2>&1 &
-  ( timeout "$t" adb -s "$S" exec-out screencap -p > "$d/screen.png" 2>/dev/null ) &
-  wait
+  # 只等这几条采集命令自己的进程：不带参数的 wait 会等「所有」后台任务，包括套件自己起的本机测试源进程
+  # （它永远不退出）——两次整跑在「留现场」这一步各挂了一两个小时（73 分钟 / 86 分钟），当时都误判成采集命令没时限。
+  local -a pids=()
+  MSYS_NO_PATHCONV=1 timeout "$t" adb -s "$S" shell dumpsys input > "$d/input.txt" 2>&1 & pids+=($!)
+  MSYS_NO_PATHCONV=1 timeout "$t" adb -s "$S" shell dumpsys window > "$d/window.txt" 2>&1 & pids+=($!)
+  MSYS_NO_PATHCONV=1 timeout "$t" adb -s "$S" shell dumpsys power > "$d/power.txt" 2>&1 & pids+=($!)
+  MSYS_NO_PATHCONV=1 timeout "$t" adb -s "$S" shell dumpsys activity activities > "$d/activities.txt" 2>&1 & pids+=($!)
+  MSYS_NO_PATHCONV=1 timeout "$t" adb -s "$S" shell dumpsys dropbox > "$d/dropbox.txt" 2>&1 & pids+=($!)
+  timeout "$t" adb -s "$S" logcat -d -b all -v time -t 4000 > "$d/logcat.txt" 2>&1 & pids+=($!)
+  ( timeout "$t" adb -s "$S" exec-out screencap -p > "$d/screen.png" 2>/dev/null ) & pids+=($!)
+  wait "${pids[@]}"
   for f in input window power activities dropbox logcat; do [ -s "$d/$f.txt" ] || log "现场 $f.txt 没采到（$t 秒内没有返回）"; done
   note "设备现场（$1）" "$(basename "$d")/：$(grep -m1 'mCurrentFocus=' "$d/window.txt" | tr -d '\r' | tr -s ' ')；锁屏 $(grep -m1 -A1 'KeyguardServiceDelegate' "$d/window.txt" | tr -d '\r' | sed -n 2p | tr -d ' ')"
   log "设备现场已留在 $d"
 }
 
+# ── 保持亮屏（2026-11-30） ──
+# 这台实例的屏幕超时是「永不」，但窗口管理器在锁屏相关状态下另行设了 10 秒的活动超时（系统日志：Going to sleep due to
+# timeout (screenOffTimeout=2147483647, activityTimeoutWM=10000)）。d6b 解锁后自同步多花了几秒，截图时屏幕已经灭了、
+# 设备重新上锁，后面的场景全跑不了。运行期间每 4 秒注入一个 KEYCODE_UNKNOWN：没有任何界面副作用，电源管理却把它
+# 算作用户活动（亮屏时的 KEYCODE_WAKEUP 不算，鼠标移动也不算——都试过）。
+KEEP_AWAKE_PID=""
+keep_awake_start() {
+  [ -z "$KEEP_AWAKE_PID" ] || return 0
+  local flag="$OUT/.keep-awake"; : > "$flag"
+  ( while [ -e "$flag" ]; do timeout 10 adb -s "$S" shell input keyevent KEYCODE_UNKNOWN >/dev/null 2>&1; sleep 4; done ) &
+  KEEP_AWAKE_PID=$!
+}
+keep_awake_stop() {
+  [ -n "$KEEP_AWAKE_PID" ] || return 0
+  rm -f "$OUT/.keep-awake"; wait "$KEEP_AWAKE_PID" 2>/dev/null; KEEP_AWAKE_PID=""
+}
+
 # ── 应用与偏好 ──
 app_stop()      { as am force-stop "$PKG"; }
 DEVICE_DEAD=0   # 1 = 设备已经不接收点击（见 device_ready）；之后的场景不再跑
+# screen_texts：最近一次界面树里的可见文字（最多 12 条），用一句话说明「屏幕上是什么」。没有界面树时输出空。
+# 2026-11-30：实例的桌面进程在前一次看门狗重启之后一直卡着，开跑后每个场景都「应用首页没有就绪」——屏幕上其实是
+# 系统的「Pixel Launcher isn't responding」对话框；日志里只有这一句，看不出原因。
+screen_texts() {
+  [ -s "$OUT/_ui.xml" ] || return 0
+  python - "$OUT/_ui.xml" <<'PY'
+import io, re, sys
+out = []
+for m in re.finditer(r"<node [^>]*>", io.open(sys.argv[1], encoding="utf-8", errors="replace").read()):
+    n = m.group(0)
+    for key in ("text", "content-desc"):
+        x = (re.search(r'%s="([^"]*)"' % key, n) or [0, ""])[1]
+        if x and x not in out:
+            out.append(x)
+print(" | ".join(out[:12]))
+PY
+}
 app_launch() {  # 冷启动并回到首页；顺带确认设备能接收点击
   [ "$DEVICE_DEAD" = "0" ] || return 1
   app_stop; as monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
   if ! wait_node "Settings" 0 30 >/dev/null; then
-    log "应用首页没有就绪"
+    log "应用首页没有就绪；屏幕上：$(screen_texts)"
     device_ready 5 && return 1   # 设备是好的，只是应用没起来：留给调用方记失败
     DEVICE_DEAD=1; device_diag "app-not-ready"; return 1
   fi

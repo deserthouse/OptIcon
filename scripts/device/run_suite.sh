@@ -172,10 +172,13 @@ d4_case() {  # 坏源文件名 期望的状态行片段
   check "D4 $1 无暂存与归档残留" not picp_residue
 }
 d4() {
+  # 四种坏源都来自本机测试源：走「本机源直连」（adb 反向转发 + 临时去掉全局代理，见 lib.sh）
+  local_net_on || { check "D4 本机源直连（adb 反向转发 + 去掉全局代理）" false; return; }
   d4_case plain.txt "PICP archive invalid: truncated or not a zip archive"
   d4_case nomatch.zip "no usable icons"
   d4_case truncated.zip "PICP archive invalid: truncated or not a zip archive"
   d4_case truncated-mid.zip "PICP archive invalid: truncated or not a zip archive"
+  local_net_off
   SCENARIO_DONE=1
 }
 
@@ -185,10 +188,18 @@ d5() {  # 上游撤销在通知读取的两条通道上生效（需要外网）
   prefs_inject "$OUT/p-d5.xml"
   # 起点先对齐到当前上游（2026-11-29 整跑实证）：上一轮中途被打断时（d10b 的收尾没跑到），规则库里留着套件自己的
   # 测试包，下面同步时它们会和植入的两个包一起被撤销，「2 个撤销」就对不上。先同步一次，把规则库弄成当前上游的干净快照。
-  clear_logs
-  rule_sync || { check "D5 起点对齐：打开设置页并找到同步按钮" false; return; }
-  local st0; st0=$(rule_wait 300)
-  note "D5 起点对齐的状态行" "$st0"
+  # 这一步的目的是把起点弄干净，不是测网络：只对「下载失败」重试，最多三次（2026-11-30）。
+  local st0 attempt
+  for attempt in 1 2 3; do
+    clear_logs
+    rule_sync || { check "D5 起点对齐：打开设置页并找到同步按钮" false; return; }
+    st0=$(rule_wait 300)
+    case "$st0" in *"Download failed"*) ;; *) break;; esac
+    [ "$attempt" -lt 3 ] || break
+    note "D5 起点对齐：第 $attempt 次尝试「下载失败」（上游网络），20 秒后重试" "$(hook_logs | grep -m1 'OptIcon/Net' | sed 's/^.*OptIcon\/Net: //' | cut -c1-160)"
+    sleep 20
+  done
+  note "D5 起点对齐的状态行" "$st0（第 $attempt 次尝试）"
   case "$st0" in *"ANIP synced"*|*"up to date"*) ;; *) check "D5 起点对齐：规则库同步到当前上游" false; save_logs d5-align-failed; return;; esac
   check "D5 起点对齐：规则库同步到当前上游" true
   check "D5 起点对齐：收尾完成" wait_hook "rule sync follow-up" 150
@@ -334,6 +345,7 @@ d7() {  # 首次同步的体积确认；同步中取消
     "custom_sub_sources=[{\"id\":\"custom_slow\",\"name\":\"SlowSource\",\"url\":\"http://127.0.0.1:$PORT/slow.zip\",\"description\":\"\",\"format\":\"PICP_ZIPBALL\"}]" \
     active_picp_source=custom_slow picp_size_confirmed- >/dev/null
   prefs_inject "$OUT/p-d7.xml"
+  local_net_on || { check "D7 本机源直连（adb 反向转发 + 去掉全局代理）" false; return; }   # 慢速源来自本机测试源
   # 导航不成功就停：往下每一步都会落空，而「没有开始同步」「图标库不变」这类检查会凭空通过
   goto_picp >/dev/null || { check "D7 进入应用图标源分区" false; return; }
   read -r sx sy ty <<< "$(section_sync_xy "App Icon Sources")"
@@ -452,11 +464,21 @@ anip_prefs() {  # anip_prefs 标签 [mkprefs 的额外参数…]
 
 # anip_restore 场景名：回到上游官方地址同步一次，把规则库放回真实上游（用过本机清单的场景收尾用；需要外网）
 anip_restore() {
-  anip_prefs "$1-restore"
-  clear_logs
-  rule_sync || { check "$1 还原：打开设置页并找到同步按钮" false; return; }
-  local st; st=$(rule_wait)
-  note "$1 还原后的状态行" "$st"
+  local_net_off   # 回到真实上游要外网：先把代理写回
+  local st attempt
+  # 上游网络偶发不稳（2026-11-30 整跑：发布清单 15 秒超时，退回整库又遇连接被切）：这一步的目的是把规则库放回去，
+  # 不是测网络——只对「下载失败」重试，最多三次、每次 20 秒后，每一次都记进报告。别的结局不重试。
+  for attempt in 1 2 3; do
+    anip_prefs "$1-restore"
+    clear_logs
+    rule_sync || { check "$1 还原：打开设置页并找到同步按钮" false; return; }
+    st=$(rule_wait)
+    case "$st" in *"Download failed"*) ;; *) break;; esac
+    [ "$attempt" -lt 3 ] || break
+    note "$1 还原：第 $attempt 次尝试「下载失败」（上游网络），20 秒后重试" "$(hook_logs | grep -m1 'OptIcon/Net' | sed 's/^.*OptIcon\/Net: //' | cut -c1-160)"
+    sleep 20
+  done
+  note "$1 还原后的状态行" "$st（第 $attempt 次尝试）"
   case "$st" in *"ANIP synced"*|*"up to date"*) check "$1 还原到真实上游" true;; *) check "$1 还原到真实上游" false; save_logs "$1-restore-failed"; return;; esac
   check "$1 还原的收尾完成" wait_hook "rule sync follow-up" 150
   check "$1 还原后快照的版本记录来自官方发布通道" grep_has "$(rule_source)" '"channel":"release"'
@@ -514,6 +536,7 @@ d10b() {  # 彩色 SVG（本机测试源的自定义规则源）：渲染保留�
     "custom_sub_sources=[{\"id\":\"custom_vector\",\"name\":\"SuiteVector\",\"url\":\"http://127.0.0.1:$PORT/anip-extra.zip\",\"description\":\"\",\"format\":\"ANIP_BUNDLE\"}]" \
     active_ania_source=custom_vector e2e_anip_manifest_url- custom_sources_formats_migrated=1 auto_lib_update=false >/dev/null
   prefs_inject "$OUT/p-d10b.xml"
+  local_net_on || { check "D10b 本机源直连（adb 反向转发 + 去掉全局代理）" false; return; }
   clear_logs
   rule_sync || { check "D10b 打开设置页并找到规则库的同步按钮" false; return; }
   local st; st=$(rule_wait)
@@ -551,6 +574,7 @@ d10b() {  # 彩色 SVG（本机测试源的自定义规则源）：渲染保留�
 
 d11() {  # 上游没有新版本：第二次同步只取清单，不下载、不重建；镜像缺了才补发（本机清单）
   anip_prefs d11 "e2e_anip_manifest_url=http://127.0.0.1:$PORT/anip-release.json"
+  local_net_on || { check "D11 本机源直连（adb 反向转发 + 去掉全局代理）" false; return; }
   local mark; mark=$(server_mark)
   clear_logs
   rule_sync || { check "D11 打开设置页并找到规则库的同步按钮" false; return; }
@@ -617,6 +641,7 @@ d11() {  # 上游没有新版本：第二次同步只取清单，不下载、不
 d12_body() {  # 包核对不上：退回整库归档，状态行如实（不带上游版本）。清单与兜底归档都来自本机测试源，不需要外网
   echo badsha > "$DIR/payloads/mode.txt"
   anip_prefs d12 "e2e_anip_manifest_url=http://127.0.0.1:$PORT/anip-release.json" "e2e_anip_archive_url=http://127.0.0.1:$PORT/anip-archive.zip"
+  local_net_on || { check "D12 本机源直连（adb 反向转发 + 去掉全局代理）" false; return; }
   local mark; mark=$(server_mark)
   clear_logs
   rule_sync || { check "D12 打开设置页并找到规则库的同步按钮" false; return; }
@@ -702,8 +727,21 @@ d14() {  # 总开关关 + 自动更新开（批 MT M5）：总开关关着时自
   check "D14 hook 读到关" wait_hook "auto lib update is now off" 30
   tap_auto_update
   check "D14 hook 读到开" wait_hook "auto lib update is now on" 30
-  check "D14 总开关打开后自同步恢复" wait_hook "self-sync ok" 150
-  note "D14 恢复后的同步结果" "$(hook_logs | grep -m1 "self-sync" | sed 's/^.*self-sync //')"
+  # 循环恢复了 = 总开关打开之后发起了一次自同步（ok 或 failed 都算）。上游网络偶发不稳时这次同步会如实失败并退避
+  # （2026-11-30 整跑：发布清单超时、整库连接被切），不代表循环没恢复；同步成功的路径由 d6 / d6b 覆盖。失败原因记进报告。
+  local i r=""
+  for i in $(seq 1 50); do
+    r=$(hook_logs | grep -m1 "self-sync ok\|self-sync failed\|self-sync skipped")
+    [ -n "$r" ] && break
+    sleep 3
+  done
+  case "$r" in
+    *"self-sync ok"*) check "D14 总开关打开后自同步恢复" true;;
+    *"self-sync failed (NETWORK)"*) check "D14 总开关打开后自同步恢复" true
+      note "D14 恢复后的这次同步没成功（上游网络；循环是活的）" "$(echo "$r" | sed 's/^.*self-sync //' | cut -c1-160)";;
+    *) check "D14 总开关打开后自同步恢复" false;;   # 没发起同步，或因为别的原因失败（本地问题、数据无效）
+  esac
+  note "D14 恢复后的同步结果" "$(echo "$r" | sed 's/^.*self-sync //')"
   save_logs d14-master-on
   shot d14-01-after
   tap_auto_update; sleep 3
@@ -755,6 +793,7 @@ d16() {  # 恶意输入的两条路径（盲审 BU-08 的设备验证；别名�
          # 后半：类别清单嵌套极深（在归档里）→ 这一份归档被拒绝、同步如实失败、现有规则库不动、应用不崩。
   # —— 前半 ——
   anip_prefs d16 "e2e_anip_manifest_url=http://127.0.0.1:$PORT/anip-deep.json" "e2e_anip_archive_url=http://127.0.0.1:$PORT/anip-archive.zip"
+  local_net_on || { check "D16 本机源直连（adb 反向转发 + 去掉全局代理）" false; return; }
   local mark; mark=$(server_mark)
   clear_logs
   rule_sync || { check "D16 打开设置页并找到规则库的同步按钮" false; return; }
@@ -812,6 +851,7 @@ setup() {
   check "重启系统界面之后设备恢复可交互（有窗口持有焦点、锁屏没有挂着）" device_ready 90 \
     || { device_diag "after-systemui-restart"; log "重启系统界面之后设备没有恢复可交互，终止"; return 1; }
   check "root 可用" test "$(su_ "id -u" | tr -d '\r')" = 0
+  keep_awake_start   # 运行期间不让屏幕熄灭（见 lib.sh 的「保持亮屏」）：d6b 解锁后曾因锁屏状态的 10 秒超时熄屏、重新上锁
   app_stop
   prefs_pull "$OUT/backup/optcon_prefs.xml"
   check "已备份偏好文件" test -s "$OUT/backup/optcon_prefs.xml"
@@ -820,6 +860,7 @@ setup() {
   ACCEL0=$(as settings get system accelerometer_rotation | tr -d '\r'); IME0=$(as settings get secure show_ime_with_hard_keyboard | tr -d '\r')
   COOLDOWN0=$(as settings get global notification_cooldown_enabled | tr -d '\r')
   NOTIF_GRANTED0=$(as dumpsys package "$PKG" | tr -d '\r' | grep -c "POST_NOTIFICATIONS: granted=true")
+  PROXY0=$(as settings get global http_proxy | tr -d '\r')   # 本机源直连 / d13 都会临时去掉代理，还原时按这个写回
   as test -f "$SHARED/$D5_PLAIN.opticon" && HAD_MIRROR_PLAIN=1
   as test -f "$SHARED/$D5_CUSTOM.opticon" && HAD_MIRROR_CUSTOM=1
   MASTER0=$(shared_flag master_switch.opticon)
@@ -827,7 +868,7 @@ setup() {
   adb -s "$S" logcat -c -b all   # 从干净的状态开始记（崩溃总闸只看本次运行期间）
   note "环境：被测包" "$(as dumpsys package "$PKG" | tr -d '\r' | grep -m1 -E 'versionName' | tr -s ' ' | sed 's/^ //') / $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null)"
   note "环境：设备" "$AVD_NAME（$S）Android $(as getprop ro.build.version.release | tr -d '\r') / API $(as getprop ro.build.version.sdk | tr -d '\r')，密度 $DENSITY px/dp"
-  note "环境：测试源" "http://127.0.0.1:$PORT/（经模拟器的全局代理落到宿主）"
+  note "环境：测试源" "http://127.0.0.1:$PORT/（用到本机源的场景走 adb 反向转发、临时去掉全局代理；其余经模拟器的全局代理）"
   if [ -n "$PICP_HASH0" ]; then
     su_ "cd $P/files && tar -cf /data/local/tmp/opticon-suite-picp.tar picp"
     check "已备份图标库（内容哈希 $PICP_HASH0）" as test -s /data/local/tmp/opticon-suite-picp.tar
@@ -850,6 +891,7 @@ setup() {
 restore() {
   log "开始还原设备…"
   app_stop
+  local_net_off
   if [ -s "$OUT/backup/optcon_prefs.xml" ]; then
     prefs_inject "$OUT/backup/optcon_prefs.xml" || { check "还原：偏好文件" false; RESTORE_FAILED=1; }
     check_eq "还原：偏好文件与备份逐字节一致" "$(prefs_cat | sha256sum | cut -c1-64)" "$(tr -d '\r' < "$OUT/backup/optcon_prefs.xml" | sha256sum | cut -c1-64)" || RESTORE_FAILED=1
@@ -865,6 +907,7 @@ restore() {
     [ "$(as settings get global http_proxy | tr -d '\r')" = "$PROXY0" ] || as settings put global http_proxy "$PROXY0"
     check_eq "还原：模拟器的全局代理" "$(as settings get global http_proxy | tr -d '\r')" "$PROXY0" || RESTORE_FAILED=1
   fi
+  adb -s "$S" reverse --remove "tcp:$PORT" >/dev/null 2>&1   # 本机源直连用的反向转发，用完撤掉
   echo good > "$DIR/payloads/mode.txt"
   clear_notifications
   if as test -d "$SHARED.removed"; then    # d9 中途失败时的兜底：目录被移走了就放回去
@@ -904,6 +947,7 @@ restore() {
     check_eq "还原：总开关与开始前一致" "$(shared_flag master_switch.opticon)" "$MASTER0" || RESTORE_FAILED=1
   fi
   [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null
+  keep_awake_stop
   report
   CLEANED=1
 }
@@ -965,6 +1009,7 @@ for s in d1 d2 d3 d4 d5 d6 d6b d7 d8 d9 d10 d10b d11 d12 d13 d14 d15 d16; do
   require_avd
   SCENARIO_DONE=0
   "$s"
+  local_net_off   # 场景之后一律退出「本机源直连」：中途返回的场景没走到收尾，下一个场景可能要用外网
   # 场景中途返回时，它后面的检查项会凭空消失——这里明确记一笔
   check "场景 $s 跑到了最后（没有中途返回）" test "$SCENARIO_DONE" = 1
 done
