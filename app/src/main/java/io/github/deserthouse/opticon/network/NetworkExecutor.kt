@@ -4,7 +4,6 @@ import io.github.deserthouse.opticon.BuildConfig
 import io.github.deserthouse.opticon.engine.StorageWriteException
 import io.github.deserthouse.opticon.util.TraceLogger
 import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -41,33 +40,6 @@ object NetworkExecutor {
             .connectTimeout(CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
             .readTimeout(LARGE_READ_TIMEOUT_SEC, TimeUnit.SECONDS)
             .build()
-    }
-
-    // ━━━ Async fetch (OkHttp enqueue) ━━━
-
-    /**
-     * Asynchronously fetch URL content as String.
-     * Callback is called on OkHttp's thread — caller routes to main thread if needed.
-     */
-    fun fetchStringAsync(url: String, onSuccess: (String) -> Unit, onFailure: (String) -> Unit) {
-        client.newCall(
-            Request.Builder().url(url).get().build()
-        ).enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                onFailure(e.toString())
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                try {
-                    val body = response.body?.string() ?: ""
-                    onSuccess(body)
-                } catch (e: Exception) {
-                    onFailure(e.toString())
-                } finally {
-                    response.close()
-                }
-            }
-        })
     }
 
     /**
