@@ -221,6 +221,9 @@ for m in re.finditer(r"<node [^>]*>", s):
     n = m.group(0)
     b = [int(x) for x in re.findall(r"\d+", (re.search(r'bounds="([^"]*)"', n) or [0, ""])[1])]
     t = (re.search(r'text="([^"]*)"', n) or [None, ""])[1]
+    # 状态行里「上游版本 + 日期 +（标签）」之间是不换行空格（U+00A0，产品文案有意为之）：这里还原成普通空格，
+    # 断言才能按普通空格去比（2026-11-30）
+    t = t.replace("\u00a0", " ").replace("&#160;", " ").replace("&#xa0;", " ").replace("&#xA0;", " ")
     if t and len(b) == 4 and ty < (b[1] + b[3]) // 2 < ty + 260:
         out.append(t)
 print(" | ".join(out))
@@ -478,7 +481,7 @@ rule_sync() {
 }
 # rule_wait [超时秒] → 状态行（出现结论词时）；超时时也输出当时的状态行，但退出码非零
 # 结论词要跟得上产品文案：漏了一个，那种结局就要空等到超时才判失败（2026-11-28 盲审 BU-11f：漏了「存储空间不足」）
-rule_wait() { wait_status "$RS_TY" "ANIP synced|already up to date|Already up to date|failed|unavailable|Invalid data|did not finish|Not enough storage space" "${1:-300}"; }
+rule_wait() { wait_status "$RS_TY" "ANIP synced|up to date|failed|unavailable|Invalid data|did not finish|Not enough storage space" "${1:-300}"; }
 
 # plant_mirror 快照里的PNG：把它作为 com.android.shell 的共享镜像（经应用真实的写入链路，应用才删得掉）
 plant_mirror() {
