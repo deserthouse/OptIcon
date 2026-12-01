@@ -9,16 +9,6 @@
 # 前提：调试包（带测试接收器与明文流量声明）、root（su）、宿主机不忙（CPU 持续低于 60%，否则不跑）。
 # 三道闸：宿主机负载、设备状态（有窗口持有焦点、锁屏没有挂着）、场景完整（导航失败即停，不留凭空通过的检查）。
 # 批 W 的场景（d17~d24，2026-12-01）：格式修复 / 非方图 / 归一化与重做 / 图标包聚合 / Material 网格 / 文案 / 地址校验 / 源列表的行。
-# 批 W 的场景（d17~d24，2026-12-01）：格式修复 / 非方图 / 归一化与重做 / 图标包聚合 / Material 网格 / 文案 / 地址校验 / 源列表的行。
-# 批 W 的场景（d17~d24，2026-12-01）：格式修复 / 非方图 / 归一化与重做 / 图标包聚合 / Material 网格 / 文案 / 地址校验 / 源列表的行。
-# 批 W 的场景（d17~d24，2026-12-01）：格式修复 / 非方图 / 归一化与重做 / 图标包聚合 / Material 网格 / 文案 / 地址校验 / 源列表的行。
-# 批 W 的场景（d17~d24，2026-12-01）：格式修复 / 非方图 / 归一化与重做 / 图标包聚合 / Material 网格 / 文案 / 地址校验 / 源列表的行。
-# 批 W 的场景（d17~d24，2026-12-01）：格式修复 / 非方图 / 归一化与重做 / 图标包聚合 / Material 网格 / 文案 / 地址校验 / 源列表的行。
-# 批 W 的场景（d17~d24，2026-12-01）：格式修复 / 非方图 / 归一化与重做 / 图标包聚合 / Material 网格 / 文案 / 地址校验 / 源列表的行。
-# 批 W 的场景（d17~d24，2026-12-01）：格式修复 / 非方图 / 归一化与重做 / 图标包聚合 / Material 网格 / 文案 / 地址校验 / 源列表的行。
-# 批 W 的场景（d17~d24，2026-12-01）：格式修复 / 非方图 / 归一化与重做 / 图标包聚合 / Material 网格 / 文案 / 地址校验 / 源列表的行。
-# 批 W 的场景（d17~d24，2026-12-01）：格式修复 / 非方图 / 归一化与重做 / 图标包聚合 / Material 网格 / 文案 / 地址校验 / 源列表的行。
-# 批 W 的场景（d17~d24，2026-12-01）：格式修复 / 非方图 / 归一化与重做 / 图标包聚合 / Material 网格 / 文案 / 地址校验 / 源列表的行。
 # 细节见同目录 README.md。
 # 套件自带备份与还原（偏好文件、显示设置、通知权限、图标库；PIN 用完即清），还原失败会在报告里标出。
 # 视觉项（d8）只采集截图与几何数据并做基础断言；审美判读由具备视觉能力的模型或人来做。
@@ -569,14 +559,9 @@ d10b() {  # 彩色 SVG（本机测试源的自定义规则源）：渲染保留�
   anip_shade D10b vector "$RULES/com.local.vector.png" d10b-01 tint
   check_eq "D10b 全程没有重启系统界面" "$(as pidof com.android.systemui | tr -d '\r')" "$SYSUI_PID0"
   note "D10b 视觉判读（需要原生视觉模型）" "d10b-01-3-shade.png：红色圆形图标在通知栏里的观感；d10b-vector-rendered.png 是原图"
-  # 还原：回到内置源。多出来的两个包随这次同步被撤销
-  anip_prefs d10b-back
-  clear_logs
-  rule_sync || { check "D10b 还原：打开设置页并找到同步按钮" false; return; }
-  st=$(rule_wait)
-  note "D10b 还原后的状态行" "$st"
-  case "$st" in *"ANIP synced"*|*"up to date"*) check "D10b 还原到内置源（上游）" true;; *) check "D10b 还原到内置源（上游）" false; save_logs d10b-restore-failed; return;; esac
-  check "D10b 还原的收尾完成" wait_hook "rule sync follow-up" 150
+  # 还原：回到内置源。多出来的两个包随这次同步被撤销。上游网络偶发不稳，只对「下载失败」重试（同 d11 / d12 / d16 的收尾；
+  # 整跑 #1 里这一步发布清单超时、整库连接被切，没有重试就红了）
+  anip_restore "D10b"
   check "D10b 还原后两个测试包已撤销" not su_ "test -e $RULES/com.local.vector.png -o -e $RULES/com.local.alias.png"
   check "D10b 还原后两个测试包的镜像已删" not anip_mirrored com.local.vector com.local.alias
   save_logs d10b-restore
@@ -961,8 +946,16 @@ d17() {  # 按内容修复源的格式（批 W1）：登记的格式与下载到
   dump; check "D17 ① 它离开了通知图标源分区" not_placed notif "W1Zip"
   save_logs d17-picp
   goto_picp >/dev/null; dump; check "D17 ① 它出现在应用图标源分区" placed picp "W1Zip"
-  # ② 登记成「旧版 JSON」、内容是 ANIP 资源包 → 改成 ANIP 资源包，当次同步接着做完
+  # ② 登记成「旧版 JSON」、内容是 ANIP 资源包 → 改成 ANIP 资源包，当次同步接着做完。
+  #    盘上先放一份旧版规则文件（用过 0.19.x 旧版源的用户都有）：同步收尾不能把它导进刚同步好的规则库
+  #   （盲审 W-1：收尾原先按发起前算的 LEGACY_JSON 走了「导入旧版规则」，把快照就地覆盖回去）
   w1_prefs d17b "http://127.0.0.1:$PORT/anip-bundle-aaaaaaa.zip" LEGACY_JSON
+  printf '%s' '[{"packageName":"io.suite.legacy","iconBitmap":"AA=="}]' > "$OUT/w-legacy-rules.json"
+  push "$OUT/w-legacy-rules.json" /data/local/tmp/w-legacy-rules.json
+  local ct; ct=$(label_of "$P/files")
+  [ -n "$ct" ] && su_ "cp /data/local/tmp/w-legacy-rules.json $P/files/icon_rules.json && chown \$(stat -c %u:%g $P/files) $P/files/icon_rules.json && chcon $ct $P/files/icon_rules.json && rm -f /data/local/tmp/w-legacy-rules.json" \
+    || check "D17 ② 盘上放一份旧版规则文件" false
+  check "D17 ② 前提：盘上有旧版规则文件" su_ "test -s $P/files/icon_rules.json"
   clear_logs
   rule_sync || { check "D17 ② 打开设置页并找到同步按钮" false; return; }
   st=$(rule_wait 300)
@@ -974,6 +967,11 @@ d17() {  # 按内容修复源的格式（批 W1）：登记的格式与下载到
   check_eq "D17 ② 选中项仍是这个源" "$(prefs_cat | prefs_get active_ania_source)" custom_w1
   check "D17 ② 日志记下了这次修复" hook_has "source format repaired: id=custom_w1 LEGACY_JSON -> ANIP_BUNDLE"
   check "D17 ② 同步收尾完成（镜像 + 撤销清理）" wait_hook "rule sync follow-up" 150
+  # 收尾按同步实际走的格式（ANIP 资源包）判断：旧版规则文件不导入。导入的话会往快照目录里写 io.suite.legacy.png
+  check "D17 ② 盘上残留的旧版规则文件没有被导进刚同步好的规则库" not su_ "test -e $RULES/io.suite.legacy.png"
+  check "D17 ② 快照的版本记录还在（导入旧版规则会删掉它）" su_ "test -s $RULES/source.json"
+  check_eq "D17 ② 快照里的 PNG 数仍是 924（没有被旧文件增减）" "$(rule_count)" 924
+  check "D17 ② 旧版规则文件本身还在（同步不动它）" su_ "test -s $P/files/icon_rules.json"
   dump; check "D17 ② 它仍在通知图标源分区" placed notif "W1Zip"
   save_logs d17-anip
   # ③ 认不出的 zip：不改，如实报「数据无效」
@@ -1003,6 +1001,7 @@ d17() {  # 按内容修复源的格式（批 W1）：登记的格式与下载到
   check "D17 应用没有崩溃、仍在运行" as pidof "$PKG"
   save_logs d17-anip-picp
   prefs_inject "$OUT/backup/optcon_prefs.xml"
+  su_ "rm -f $P/files/icon_rules.json"   # 场景放的旧版规则文件（restore 里也删一次，兜住中途失败）
   SCENARIO_DONE=1
 }
 
@@ -1076,7 +1075,8 @@ img.save(sys.argv[1] + "/w-wide.png")
 PY
   printf '%s' '{"detail":"old","recipe":1}' > "$OUT/w-meta1.json"     # 带配方字段、值是旧配方
   printf '%s' '{"detail":"old"}' > "$OUT/w-meta0.json"                # 0.20.0 及之前的写法：没有配方字段
-  MSYS_NO_PATHCONV=1 python "$DIR/mkprefs.py" "$OUT/backup/optcon_prefs.xml" "$OUT/p-d19b.xml" \   # 值里有设备路径：不让 Git Bash 改写
+  # 值里有设备路径：不让 Git Bash 改写（续行符后面不能跟注释——整跑 #1 就是这样丢了配置）
+  MSYS_NO_PATHCONV=1 python "$DIR/mkprefs.py" "$OUT/backup/optcon_prefs.xml" "$OUT/p-d19b.xml" \
     "method_enabled_$W_APP_PKG=true" "strategy_$W_APP_PKG=ASSET_IMPORT" "asset_sub_$W_APP_PKG=ADAPTIVE_DECOMPOSE" \
     "method_enabled_$W_MANUAL=true" "strategy_$W_MANUAL=ALGORITHM" "algo_source_$W_MANUAL=LOCAL_FILE" "custom_path_$W_MANUAL=$W_E2E/wide.png" >/dev/null
   prefs_inject "$OUT/p-d19b.xml"
@@ -1287,7 +1287,9 @@ d24() {  # 源列表的行（批 W8）：内置源不再常驻描述与项目地
     'custom_sub_sources=[{"id":"custom_row","name":"SuiteRow","url":"https://example.com/row.zip","description":"Suite row description\nhttps://example.com/row-home","format":"PICP_ZIPBALL"}]' \
     active_picp_source- custom_sources_formats_migrated=1 >/dev/null
   prefs_inject "$OUT/p-d24.xml"
-  goto_picp >/dev/null; dump
+  goto_picp >/dev/null || { check "D24 再次进入应用图标源分区" false; return; }
+  scroll_to_node "https://example.com/row-home" || { check "D24 自定义源说明里的链接在页面上" false; shot d24-03-custom-row; prefs_inject "$OUT/backup/optcon_prefs.xml"; return; }
+  dump
   check "D24 自定义源的行下仍显示它的说明" node_xy "Suite row description"
   check "D24 自定义源说明里的链接仍显示" node_xy "https://example.com/row-home"
   shot d24-03-custom-row
@@ -1410,15 +1412,7 @@ restore() {
   su_ "rm -f $P/files/fankes_cache/$D5_PLAIN.png $P/files/fankes_cache/$D5_CUSTOM.png /data/local/tmp/opticon-prefs.xml /data/local/tmp/suite-src.png /data/local/tmp/opticon-suite-picp.tar $P/files/baked/suite-src.png $P/files/baked/suite-plant.png $P/files/baked/$D5_PLAIN.png $P/files/baked/$D5_CUSTOM.png"
   w_cleanup   # 批 W 的场景中途失败时留下的烘焙产物、镜像与临时文件
   w_cleanup   # 批 W 的场景中途失败时留下的烘焙产物、镜像与临时文件
-  w_cleanup   # 批 W 的场景中途失败时留下的烘焙产物、镜像与临时文件
-  w_cleanup   # 批 W 的场景中途失败时留下的烘焙产物、镜像与临时文件
-  w_cleanup   # 批 W 的场景中途失败时留下的烘焙产物、镜像与临时文件
-  w_cleanup   # 批 W 的场景中途失败时留下的烘焙产物、镜像与临时文件
-  w_cleanup   # 批 W 的场景中途失败时留下的烘焙产物、镜像与临时文件
-  w_cleanup   # 批 W 的场景中途失败时留下的烘焙产物、镜像与临时文件
-  w_cleanup   # 批 W 的场景中途失败时留下的烘焙产物、镜像与临时文件
-  w_cleanup   # 批 W 的场景中途失败时留下的烘焙产物、镜像与临时文件
-  w_cleanup   # 批 W 的场景中途失败时留下的烘焙产物、镜像与临时文件
+  su_ "rm -f $P/files/icon_rules.json"   # d17 放的旧版规则文件（场景收尾没走到时）
   check "还原：临时文件已清除" not su_ "test -e /data/local/tmp/opticon-prefs.xml -o -e /data/local/tmp/suite-src.png -o -e /data/local/tmp/opticon-suite-picp.tar -o -e $P/files/baked/suite-plant.png"
   # d14 动过总开关：它不在偏好文件里，备份还原不了。不一样就按开始前的值把共享文件写回去，再核对
   # （d14 中途失败时开关可能停在关：只核对不还原，后面的场景和下一轮都会带着一个关着的总开关）
