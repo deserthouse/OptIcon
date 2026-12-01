@@ -183,12 +183,12 @@ object PicpEngine {
     private var indexLoadedFrom: String? = null
 
     private fun ensureIndex(context: Context) {
-        val cacheDir = File(context.filesDir, CACHE_DIR)
-        val dir = cacheDir.absolutePath
-        if (packages.isNotEmpty() || indexLoadedFrom == dir) return
+        val dir = File(context.filesDir, CACHE_DIR).absolutePath
+        // 只看「这个目录读过了没有」，不看包集合非空：空库也是读过的结果；别的目录（测试里换上下文）不共享
+        if (indexLoadedFrom == dir) return
         synchronized(indexLock) {
-            if (packages.isNotEmpty() || indexLoadedFrom == dir) return
-            val read = readFromDisk(context, cacheDir)
+            if (indexLoadedFrom == dir) return
+            val read = readFromDisk(context, File(dir))
             if (read.idle) indexLoadedFrom = dir
         }
     }
