@@ -232,6 +232,20 @@ class PublishCore(
         }
     }
 
+    // ━━ 发布，没送成就回滚 ━━
+
+    /**
+     * 发布；没送出去就补偿回滚——补偿成功即清账（残留的记录会在重启时回滚掉用户后来的保存，K1），
+     * 补偿也失败就把记录留给启动恢复。返回 true = 已送出，调用方随后 complete（带 meta）；
+     * 返回 false = 没送出去（账已清，或者留给了恢复）——补偿成功也不算发布成功。
+     * 升级后的重做走这一条；保存路径里补偿成功后还要回写配置，仍自己调 compensate。
+     */
+    fun publishRollingBack(op: PendingOp): Boolean = synchronized(lock) {
+        if (publish(op)) return true
+        if (compensate(op)) complete(op)
+        return false
+    }
+
     // ━━ 补偿（审查不变量②③） ━━
 
     /**

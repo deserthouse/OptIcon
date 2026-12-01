@@ -124,8 +124,8 @@ class RecipeRebake<T>(
         }
 
         /**
-         * 重做只换图标产物，配置不变：prepare → record → publish → complete；任一步失败按保存的同一套补偿恢复——
-         * 补偿成功就清账（残留的记录会在重启时回滚掉用户后来的保存，K1），补偿也失败就把记录留给启动恢复。
+         * 重做只换图标产物，配置不变：prepare → record → publish → complete；发布没送成就按保存的同一套补偿恢复
+         * 并清账（PublishCore.publishRollingBack，有测试）。
          */
         private fun republish(context: Context, cfg: AppIconConfig, bitmap: Bitmap, detail: String): Boolean {
             return try {
@@ -135,14 +135,9 @@ class RecipeRebake<T>(
                     PublishTransaction.compensate(context, op)
                     return false
                 }
-                if (!PublishTransaction.publish(context, op)) {
-                    val compensated = PublishTransaction.compensate(context, op)
-                    if (compensated) PublishTransaction.complete(context, op)   // 不带 meta：配方没换，不算重做过
-                    compensated
-                } else {
-                    PublishTransaction.complete(context, op, detail)
-                    true
-                }
+                if (!PublishTransaction.publishRollingBack(context, op)) return false
+                PublishTransaction.complete(context, op, detail)
+                true
             } catch (_: Exception) {
                 false
             }

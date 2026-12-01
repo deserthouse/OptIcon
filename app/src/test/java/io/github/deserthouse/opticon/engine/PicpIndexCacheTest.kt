@@ -42,7 +42,8 @@ class PicpIndexCacheTest {
         val empty = CountingContext(tmp.newFolder("e-" + System.nanoTime()))
         assertFalse(PicpEngine.hasIcon("com.a", empty))
         val full = CountingContext(tmp.newFolder("f-" + System.nanoTime()))
-        File(File(full.filesDir, PicpEngine.CACHE_DIR), PicpLibrary.ICONS_DIR).apply { mkdirs() }
+        // 图标库目录：files/picp（PicpEngine.CACHE_DIR 是私有的常量）
+        File(full.filesDir, "picp").resolve(PicpLibrary.ICONS_DIR).apply { mkdirs() }
             .resolve("index.txt").writeText("com.a")
         assertTrue(PicpEngine.hasIcon("com.a", full))
         assertEquals(1, PicpEngine.getIndexedCount(full))

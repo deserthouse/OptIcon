@@ -354,6 +354,25 @@ class PublishCoreInvariantsTest {
         assertArrayEquals("私有那一份也要回到旧图", OLD, File(path).readBytes())
     }
 
+    @Test
+    fun `publish rolling back clears the record and restores both copies when delivery is refused`() {
+        // 升级后的重做走这一条：没送出去就回滚，账也要清（残留的记录会在重启时回滚掉用户后来的保存）
+        newCore()
+        val path = core.prepare("com.a", NEW, null, NEW_CFG)!!.newPath
+        File(path).writeBytes(OLD)
+        store.delivered["com.a"] = OLD.copyOf()
+        val op = core.prepare("com.a", NEW, OLD_CFG, NEW_CFG)!!
+        assertTrue(core.record(op))
+        store.refuseDeliver = true
+        assertFalse("没送出去就是失败", core.publishRollingBack(op))
+        store.refuseDeliver = false
+        assertArrayEquals("私有那一份回到旧图", OLD, File(path).readBytes())
+        assertArrayEquals("共享位还是旧图", OLD, store.readDelivered("com.a"))
+        assertEquals("账清了：没有残留的记录 " + (opsDir.listFiles()?.joinToString { it.name } ?: ""), 0, opsDir.listFiles()?.size ?: 0)
+        assertFalse("私有备份已删", File(op.backupPath!!).exists())
+        assertFalse("共享快照已删", File(op.sharedBackupPath!!).exists())
+    }
+
     // ━━ V07：恢复走共享快照（无私有备份、交付位错位、补偿曾失败） ━━
 
     @Test

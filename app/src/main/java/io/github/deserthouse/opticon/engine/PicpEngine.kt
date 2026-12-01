@@ -177,7 +177,8 @@ object PicpEngine {
         SyncEnd.Failed(context.txt(R.string.picp_fail_generic, e.message ?: ""))
     }
 
-    /** 这一进程里已经从哪个目录读过索引。空库也是读过的结果：此前拿「包集合非空」当已加载，没同步过或库里全是空文件时每张卡片都重扫目录。 */
+    /** 这一进程里已经从哪个目录读过索引（在没有同步在跑的时候读的）。空库也是读过的结果：此前拿「包集合非空」当已加载，
+     *  没同步过或库里全是空文件时每张卡片都重扫目录。同步在跑时读到的那一次不算——那一次不清暂存目录，等它闲下来再读一次。 */
     @Volatile
     private var indexLoadedFrom: String? = null
 
@@ -187,16 +188,19 @@ object PicpEngine {
         if (packages.isNotEmpty() || indexLoadedFrom == dir) return
         synchronized(indexLock) {
             if (packages.isNotEmpty() || indexLoadedFrom == dir) return
-            readFromDisk(context, cacheDir)
-            indexLoadedFrom = dir
+            val read = readFromDisk(context, cacheDir)
+            if (read.idle) indexLoadedFrom = dir
         }
     }
 
+    private class IndexRead(val loaded: PicpLibrary.Loaded, val idle: Boolean)
+
     /** 读路径：收敛中间态；暂存目录与遗留归档只在没有同步在跑时才清（判断与清理之间不留缝隙）。 */
-    private fun readFromDisk(context: Context, cacheDir: File = File(context.filesDir, CACHE_DIR)): PicpLibrary.Loaded {
+    private fun readFromDisk(context: Context, cacheDir: File = File(context.filesDir, CACHE_DIR)): IndexRead {
+        var idle = false
         val loaded = try {
             SyncGate.ifIdle(
-                whenIdle = { PicpLibrary.readPackages(cacheDir, clearStaging = true) },
+                whenIdle = { idle = true; PicpLibrary.readPackages(cacheDir, clearStaging = true) },
                 whenBusy = { PicpLibrary.readPackages(cacheDir, clearStaging = false) }
             )
         } catch (e: Exception) {
@@ -207,7 +211,7 @@ object PicpEngine {
         if (loaded.source != PicpLibrary.IndexSource.INNER) {
             TraceLogger.i(TAG, "PICP index source: ${loaded.source} (${loaded.packages.size} packages)")
         }
-        return loaded
+        return IndexRead(loaded, idle)
     }
 
     private fun stageText(context: Context, stage: PicpSyncOrchestrator.Stage): String =

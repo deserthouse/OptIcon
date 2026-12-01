@@ -76,6 +76,10 @@ object PublishTransaction {
     fun publish(context: Context, op: PublishCore.PendingOp): Boolean =
         coreOf(context).publish(op)
 
+    /** 阶段 3（回滚版）：发布没送成就补偿并清账；补偿也失败则留给启动恢复 */
+    fun publishRollingBack(context: Context, op: PublishCore.PendingOp): Boolean =
+        coreOf(context).publishRollingBack(op)
+
     /** 阶段 5：完成——清除 pending 记录与备份；metaDetail 非空时落 $pkg.meta（baked/ 单一所有权，RB-1c） */
     fun complete(context: Context, op: PublishCore.PendingOp, metaDetail: String? = null) =
         coreOf(context).complete(op, metaDetail)

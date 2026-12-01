@@ -127,7 +127,7 @@ object IconNormalizer {
         val source = Bitmap.createBitmap(bitmap, crop[0], crop[1], cropW, cropH)
         Canvas(output).drawBitmap(
             source, null, RectF(p.left, p.top, p.right, p.bottom),
-            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FLAG_FILTER_BITMAP)
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         )
         if (source !== bitmap) source.recycle()
         return output
