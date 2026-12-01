@@ -218,8 +218,7 @@
     <string name="ania_section_title">Notification Icon Sources</string>
     <string name="picp_section_title">App Icon Sources</string>
     <string name="source_ania_raw">Android Notification Icon Project (ANIP, formerly AndroidNotifyIconAdapt)</string>
-    <string name="source_ania_raw_desc">Standardized monochrome notification icon resources maintained by the BetterAndroid community (lead: fankes).
-https://github.com/BetterAndroid/android-notification-icon-project</string>
+    <string name="source_ania_raw_desc">Standardized monochrome notification icon resources maintained by the BetterAndroid community (lead: fankes).\nhttps://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="source_picp_github">Perfect Icons Completion Project (PICP)</string>
     <string name="source_picp_github_desc">Perfect icon completion project maintained by pzcn and the community.\nhttps://github.com/pzcn/Perfect-Icons-Completion-Project</string>
     <string name="add_source_title">Add Source</string>

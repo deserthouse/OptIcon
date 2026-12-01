@@ -217,8 +217,7 @@
     <string name="ania_section_title">通知图标订阅源</string>
     <string name="picp_section_title">应用图标订阅源</string>
     <string name="source_ania_raw">Android 通知图标项目（ANIP，原 AndroidNotifyIconAdapt）</string>
-    <string name="source_ania_raw_desc">由 BetterAndroid 社区维护（发起人：fankes）的标准化单色通知图标资源。
-https://github.com/BetterAndroid/android-notification-icon-project</string>
+    <string name="source_ania_raw_desc">由 BetterAndroid 社区维护（发起人：fankes）的标准化单色通知图标资源。\nhttps://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="source_picp_github">完美图标补全计划（官方源）</string>
     <string name="source_picp_github_desc">由 pzcn 及社区维护的完美图标补全计划，为海量应用提供高质量的自适应图标资源。\nhttps://github.com/pzcn/Perfect-Icons-Completion-Project</string>
     <string name="add_source_title">添加订阅源</string>

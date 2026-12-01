@@ -430,7 +430,7 @@ internal fun SourceSection(
                 // 批 W8（2026-11-30 审查）：内置源的介绍与项目主页收进「⋮」菜单——那两三行是读一次就够的
                 // 静态说明，常驻在列表里把「当前源 / 最近同步 / 要处理的问题」挤到下面。自定义源照旧显示。
                 val builtin = PreferenceManager.isBuiltinSource(source.id)
-                val builtinLink = if (builtin) getSourceDescription(source)?.split("\n")?.lastOrNull()?.takeIf { it.startsWith("http") } else null
+                val builtinLink = if (builtin) descriptionLink(getSourceDescription(source)) else null
                 Row(Modifier.fillMaxWidth()
                     .selectable(selected = activeId == source.id, role = Role.RadioButton) { onSelect(source.id) }
                     .padding(vertical = 6.dp, horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -465,7 +465,7 @@ internal fun SourceSection(
                 if (needsFormat || description != null) {
                     val fullDesc = description.orEmpty()
                     val lines = fullDesc.split("\n")
-                    val linkUrl = lines.lastOrNull()?.takeIf { it.startsWith("http") }
+                    val linkUrl = descriptionLink(fullDesc)
                     // Q14：描述仅一行 URL 时不再把同一 URL 又当描述文本渲染
                     val descText = lines.filterNot { it == linkUrl }.joinToString("\n")
                     Column(Modifier.padding(start = 68.dp, end = 16.dp)) {
