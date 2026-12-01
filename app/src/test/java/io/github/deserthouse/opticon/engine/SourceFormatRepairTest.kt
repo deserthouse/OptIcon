@@ -175,6 +175,14 @@ class SourceFormatRepairTest {
         assertMessage(r1, R.string.sync_invalid_data)
         assertTrue(registry.repairs.isEmpty())
 
+        // 认不出的 zip、又超过了上限（只拿到开头）：与带上限的取字节同一个结局——下载失败，不是数据无效
+        served = zipOf("readme.txt" to "hi", "lib/x.jar" to "").copyOf(40)
+        truncated = true
+        val r1b = run()
+        assertMessage(r1b, R.string.sync_download_failed)
+        assertNull(r1b.formatRepaired)
+        truncated = false
+
         served = "<!DOCTYPE html><html>404</html>".toByteArray()
         val r2 = run()
         assertNull(r2.formatRepaired)
