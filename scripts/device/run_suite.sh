@@ -1468,7 +1468,7 @@ report() {
   else
     check "全程被测应用没有 ANR（没有被系统判「没有响应」）" true
   fi
-  [ "$ANR_RESTARTS" = "0" ] || note "应用启动时被判「没有响应」后重启的次数" "$ANR_RESTARTS"
+  [ "$LAUNCH_RESTARTS" = "0" ] || note "应用首页 30 秒内没就绪、重启了一次应用的次数" "$LAUNCH_RESTARTS（模拟器的渲染管线卡住；见上面的备注）"
   check "全程系统界面没有 ANR" not anr_of com.android.systemui
   local f="$OUT/REPORT.md" pass fail
   pass=$(grep -c '^PASS' "$RESULTS"); fail=$(grep -c '^FAIL' "$RESULTS")
