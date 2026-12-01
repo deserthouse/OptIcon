@@ -69,6 +69,14 @@
 - 通知测试前 adb unroot（uid=0 的 post 通知被 NameNotFoundException 静默拒绝）；App 内 kill 重启 SystemUI 壁纸不丢失，force-stop 会。
 - 三方模块交互（用户真机装有 Global Icon Pack）需对照实验定界。
 
+- **Android 资源里的真换行会被折成空格（2026-12-01 批 W）**：`<string>` 元素里写实际换行，编译后是空格；要换行写 `\n`。内置源的介绍就是这样丢了「最后一行是项目地址」的约定，「⋮」菜单里一直没有「Project page」，到设备套件才抓到——按行取内容的代码，要么资源用转义并有测试守着，要么取法不依赖行结构（`descriptionLink`）。
+- **套件读控件的可用状态要看 clickable 的那一层（2026-12-01）**：Compose 按钮里的文字节点永远 `enabled="true"`，不可用记在它外面 `clickable="true"` 的节点上（这台设备的界面树写成 `enable="false"`）；看文字节点会把「不可点」判成「可点」（`scripts/device/uinode.py enabled`）。
+- **续行符后面不能跟注释；场景每改一次都重跑离线空跑（2026-12-01）**：`\   # 注释` 让续行失效，下一行的参数被当成命令执行，d19 的配置没注入——那次改完没重跑空跑，整跑里 5 项全红才暴露。离线空跑 `tests/up-work/offline_w_scenarios.sh` 一分半钟（顺利 / 产品坏了 / 导航失败三遍），改完就跑。
+- **给原生程序传「key=/data/…」这样的参数要加 `MSYS_NO_PATHCONV=1`**：Git Bash 会把参数里的 POSIX 路径改写成 Windows 路径（`custom_path` 被写成了 `C:/…`）。adb 的调用早就都带了，别的可执行文件（python）也会中。
+- **只为广播起来的进程里，单例可能还没初始化**：`PreferenceManager.init` 平时只在 MainActivity 里调，调试接收器的进程读到的是默认值（烘焙报「fankes rules miss」）——测试入口自己先 init（幂等）。
+- **输入超时 ANR 先看宿主机上别的模拟器（2026-12-01）**：一下午三次「Input dispatching timed out」，主线程栈都在等渲染线程（`DrawFrameTask::drawFrame` / `nSetStopped`），CPU 时间只有零点几秒到 3 秒——不是应用的死循环；每次都赶上另一个会话的无窗口模拟器占着 1.5 个核。套件的负载闸加了这一项（`scripts/device/other_emu_cpu.ps1`），报告末尾加了 ANR 总闸（`am_anr` 留底）。traces 在 `/data/anr/anr_*`，`Cmd line:` 后面找自己进程的 main 线程。
+- **函数在中途改掉了调用方已经算过的输入，结果里要带上改后的值（2026-12-01 盲审 W-1）**：同步中途改了源的登记格式并按新格式做完，结果里只有成功标志；调用方拿着发起前算的旧格式做收尾，把刚同步好的规则库覆盖回旧内容。`SyncResult.usedFormat` 把实际走的格式带回去，「调用方怎么选」抽成能测的纯函数（`RuleSyncFollowUp.followUpFormat`）。
+
 ## 合规红线
 
 - ANIA 规则库已获 fankes 书面授权（673+ 应用）；PICP 不预制不分发（GitHub 公开 ≠ 开源）；NotificationIconFix 仅定位为灵感参考。
