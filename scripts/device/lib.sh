@@ -500,17 +500,19 @@ clear_notifications() {
 # 概率性的崩溃靠单个场景的断言抓不住：清日志之前先把崩溃缓冲区留底，报告末尾统一查一次。
 # ANR（「isn't responding」）同理：它不进崩溃缓冲区，记在 events 里（am_anr，带包名）；2026-12-01 d23 第一跑时
 # 界面上盖着系统的「OptIcon isn't responding」，检查点全红却看不出原因——现在同样留底、末尾统一查
+# 这几条都带时限（2026-12-01 晚：实例在收尾途中被外部关掉，report 里的 logcat -d 没有时限，整条链挂在上面——
+# 没了设备的 adb 调用不一定立刻报错）
 clear_logs() {
-    adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r' >> "$OUT/crashes.log"
-    adb -s "$S" logcat -d -b events 2>/dev/null | tr -d '\r' | grep -- "am_anr" >> "$OUT/anrs.log"
-    adb -s "$S" logcat -c -b all
+    timeout 30 adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r' >> "$OUT/crashes.log"
+    timeout 30 adb -s "$S" logcat -d -b events 2>/dev/null | tr -d '\r' | grep -- "am_anr" >> "$OUT/anrs.log"
+    timeout 30 adb -s "$S" logcat -c -b all
 }
-keep_crashes()  { adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r' >> "$OUT/crashes.log"; }
+keep_crashes()  { timeout 30 adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r' >> "$OUT/crashes.log"; }
 crash_of() {     # crash_of 包名：运行期间这个进程崩过
-    { adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r'; cat "$OUT/crashes.log" 2>/dev/null; } | grep -q "Process: $1,"
+    { timeout 30 adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r'; cat "$OUT/crashes.log" 2>/dev/null; } | grep -q "Process: $1,"
 }
 anr_of() {       # anr_of 包名：运行期间这个进程被系统判过「没有响应」
-    { adb -s "$S" logcat -d -b events 2>/dev/null | tr -d '\r'; cat "$OUT/anrs.log" 2>/dev/null; } | grep -- "am_anr" | grep -q ",$1,"
+    { timeout 30 adb -s "$S" logcat -d -b events 2>/dev/null | tr -d '\r'; cat "$OUT/anrs.log" 2>/dev/null; } | grep -- "am_anr" | grep -q ",$1,"
 }
 
 # ── hook 本地规则缓存（系统界面进程自己的 cacheDir） ──
