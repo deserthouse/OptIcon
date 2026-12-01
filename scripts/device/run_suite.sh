@@ -401,7 +401,16 @@ d8() {  # 视觉项的采集与几何断言（2.0 倍字体、贴底软键盘、
   note "D8 添加对话框：键盘弹出时的键盘上沿" "${top:-（没有贴底键盘）}"
   check "D8 添加对话框：键盘弹出时「取消」「添加」都在键盘上方" buttons_above_ime "${top:-0}"
   check "D8 2.0 倍字体下每个选项的标题都在自己那一行之内" python "$DIR/radios.py" "$OUT/_ui.xml" "$DENSITY" _titles_inside
-  as input swipe 540 1200 540 500 500; sleep 1.5; shot_dialog d8-02b-add-2x-scrolled || true   # 在键盘上方的可滚动区域里滚
+  # 在键盘上方的可滚动区域里滚，滚到底再断言。input swipe 的每个事件都等上一帧处理完才发下一个：模拟器一慢，
+  # 500ms 里只剩四五个移动事件，抬起前最后一段位移不计入滚动，一下能滚多少随快慢变（2026-12-02 实测 490~676px，
+  # 整跑 #7 就差这一下）。所以滑到「PICP zipball」进了界面树为止，最多四下；滑到底还看不见照样判失败。
+  local k seen=0
+  for k in 1 2 3 4; do
+    as input swipe 540 1200 540 500 500; sleep 1.5; dump
+    grep -q 'text="PICP zipball"' "$OUT/_ui.xml" && { seen=1; break; }
+  done
+  [ "$k" = 1 ] || note "D8 滚到底用的滑动次数" "$k 次${seen:+（见到底）}"
+  shot_dialog d8-02b-add-2x-scrolled || true
   check "D8 2.0 倍字体滚动后三个格式选项仍都可见" test "$(grep -o 'text="PICP zipball"\|text="Legacy JSON"\|text="ANIP bundle"' "$OUT/_ui.xml" | wc -l)" -eq 3
   check "D8 2.0 倍字体下滚动后的行高都不低于 48dp" python "$DIR/radios.py" "$OUT/_ui.xml" "$DENSITY" _min_48
   check "D8 2.0 倍字体下选项之间的空隙明显大于一项内部的空隙" python "$DIR/radios.py" "$OUT/_ui.xml" "$DENSITY" _grouped
