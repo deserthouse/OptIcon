@@ -31,6 +31,25 @@ object IconNormalizer {
     const val CONTENT_ALPHA_MIN = 32
     /** 包围盒向外扩的像素数（保住抗锯齿边）。 */
     const val EDGE_MARGIN = 1
+    /** 不透明的像素占到这个比例以上，就当「整张图都是实的」（应用把底色也画进了自适应图标的前景层）。 */
+    const val OPAQUE_BLOCK_MIN = 0.9f
+
+    /**
+     * 这张图是不是一整块实心的图：不透明（alpha ≥ [CONTENT_ALPHA_MIN]）的像素占 [OPAQUE_BLOCK_MIN] 以上。
+     * 自适应图标的前景层有的应用连底色一起画了进去（2026-12-01 设备实证：AdHammer 的前景层是一整块绿底）——
+     * 这时按透明度取轮廓得到的是一个实心方块，不能当通知图标。
+     */
+    internal fun isOpaqueBlock(
+        alphaAt: (x: Int, y: Int) -> Int, w: Int, h: Int,
+        limit: Float = OPAQUE_BLOCK_MIN
+    ): Boolean {
+        if (w <= 0 || h <= 0) return false
+        var opaque = 0
+        for (y in 0 until h) for (x in 0 until w) {
+            if (alphaAt(x, y) >= CONTENT_ALPHA_MIN) opaque++
+        }
+        return opaque.toFloat() / (w * h) >= limit
+    }
 
     /** 内容的包围盒（闭区间）：[left, top, right, bottom]。一个像素都不到阈值时返回 null。 */
     internal fun contentBounds(

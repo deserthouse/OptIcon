@@ -1048,7 +1048,8 @@ d19() {  # 归一化与重做（批 W3）：新烘焙的自适应 / PICP 图标�
   bake_config "$W_APP_PKG" norm-adaptive && pull_root "$W_E2E/norm-adaptive.png" "$OUT/d19-adaptive.png" \
     || { check "D19 自适应图标：按配置烘焙出图标" false; save_logs d19-adaptive-failed; w_cleanup; return; }
   note "D19 自适应图标的产物" "$(python "$DIR/outbox.py" "$OUT/d19-adaptive.png" 2>&1)"
-  check "D19 自适应图标：96×96、内容居中、长边 86" python "$DIR/outbox.py" "$OUT/d19-adaptive.png" --size 96x96 --center 48 48 1 --long 86 1
+  # AdHammer 的前景层自带底色（一整块绿底）：按透明度取轮廓会烘出一块白方块——必须按颜色把图形取出来，可见像素占不到七成
+  check "D19 自适应图标：96×96、内容居中、长边 86、不是一整块实心方块" python "$DIR/outbox.py" "$OUT/d19-adaptive.png" --size 96x96 --center 48 48 1 --long 86 1 --max-coverage 0.70
   # PICP 的素材按目标包名取：配置的包名就得是图标库里有图标的那个（不要求它装在设备上）；挑一个基线里没配置过的
   W_PICP=$(w_picp_pkg) || { check "D19 前提：本地图标库里有非空的图标文件（单独跑 d19 之前要先跑 d15 同步真实库）" false; W_PICP=io.suite.picp; }
   if [ "$W_PICP" != "io.suite.picp" ]; then
@@ -1090,8 +1091,8 @@ PY
   app_launch || { check "D19 冷启动应用（启动时重做）" false; w_cleanup; return; }
   check "D19 启动时把旧配方的自适应图标重做了一遍，别的没动" wait_hook "recipe rebake: 1 redone, 0 kept as-is" 180
   check "D19 重做后 meta 记着新配方（2）" grep_has "$(su_ "cat $W_BAKED/$W_APP_PKG.meta" | tr -d '\r')" '"recipe":"2"'
-  pull_root "$W_BAKED/$W_APP_PKG.png" "$OUT/d19-rebaked.png" && check "D19 重做后的图标：96×96、居中、长边 86" \
-    python "$DIR/outbox.py" "$OUT/d19-rebaked.png" --size 96x96 --center 48 48 1 --long 86 1
+  pull_root "$W_BAKED/$W_APP_PKG.png" "$OUT/d19-rebaked.png" && check "D19 重做后的图标：96×96、居中、长边 86、不是实心方块" \
+    python "$DIR/outbox.py" "$OUT/d19-rebaked.png" --size 96x96 --center 48 48 1 --long 86 1 --max-coverage 0.70
   note "D19 重做后的产物" "$(python "$DIR/outbox.py" "$OUT/d19-rebaked.png" 2>&1)"
   check "D19 重做后共享目录里有它的镜像" as test -f "$SHARED/$W_APP_PKG.opticon"
   check_eq "D19 镜像与烘焙产物逐字节相同" "$(as sha256sum "$SHARED/$W_APP_PKG.opticon" | cut -c1-64)" "$(su_ "sha256sum $W_BAKED/$W_APP_PKG.png" | cut -c1-64)"

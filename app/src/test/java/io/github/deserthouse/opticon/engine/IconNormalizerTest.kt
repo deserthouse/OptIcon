@@ -39,6 +39,29 @@ class IconNormalizerTest {
     }
 
     @Test
+    fun `a foreground layer that painted its own background counts as an opaque block`() {
+        // AdHammer 的前景层：一整块绿底 + 图形（2026-12-01 设备实证）——按透明度取轮廓只会得到实心方块
+        assertTrue(IconNormalizer.isOpaqueBlock({ _, _ -> 255 }, 96, 96))
+        // 底色 + 四个角的抗锯齿透明像素：仍算实心
+        assertTrue(IconNormalizer.isOpaqueBlock({ x, y -> if ((x == 0 || x == 95) && (y == 0 || y == 95)) 0 else 255 }, 96, 96))
+        // 正常的前景层：图形之外是透明的
+        assertTrue(!IconNormalizer.isOpaqueBlock(alphaOf(square(20, 75, 20, 75)), 96, 96))
+        // 低 alpha 的光晕不算不透明
+        assertTrue(!IconNormalizer.isOpaqueBlock({ _, _ -> 10 }, 96, 96))
+        // 空图不算
+        assertTrue(!IconNormalizer.isOpaqueBlock({ _, _ -> 255 }, 0, 0))
+    }
+
+    @Test
+    fun `the opaque-block threshold is nine tenths`() {
+        // 10×10 的图：90 个不透明像素刚好过线，89 个不过
+        val ninety = alphaOf(square(0, 8, 0, 9))
+        assertTrue(IconNormalizer.isOpaqueBlock(ninety, 10, 10))
+        val eightyNine = { x: Int, y: Int -> if (x == 0 || (x == 1 && y == 0)) 0 else 255 }   // 去掉第 0 列和 (1, 0)
+        assertTrue(!IconNormalizer.isOpaqueBlock(eightyNine, 10, 10))
+    }
+
+    @Test
     fun `square content gets an 86px long side centered on the 96px canvas`() {
         val p = IconNormalizer.fitCentered(108, 108, 110, 110, cx = 55f, cy = 55f)
         assertCentered(p)
