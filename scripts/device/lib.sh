@@ -223,10 +223,25 @@ ROWPY
 }
 
 # shot 名称：截图（校验不是坏文件）+ 界面树
-shot() {
-  adb -s "$S" exec-out screencap -p > "$OUT/$1.png"
-  local size; size=$(wc -c < "$OUT/$1.png")
-  [ "$size" -ge 20000 ] || { log "截图损坏（$size 字节）：$1 —— 是采集侧的问题，不是界面问题"; check "截图 $1 采集完好" false; return 3; }
+shot() {   # shot 名称：截图（校验不是坏文件）+ 界面树
+  # 小文件有两种（2026-12-02 整跑 #5 的 d6b-02-after-unlock：解锁后 15580 字节，画面还没画出来）：过渡帧或暗画面，
+  # 或者采集真坏了（几十字节、解不开）。先按「还没稳定」重拍（最多 3 次、隔 2 秒）；最后以「能不能解码」为准——
+  # 解得开的小文件是暗画面，记一笔不算坏；解不开的才是采集侧的问题
+  local i size st
+  for i in 1 2 3; do
+    adb -s "$S" exec-out screencap -p > "$OUT/$1.png"
+    size=$(wc -c < "$OUT/$1.png")
+    [ "$size" -ge 20000 ] && break
+    [ "$i" = "3" ] || sleep 2
+  done
+  size=$(wc -c < "$OUT/$1.png")
+  python "$DIR/pngstat.py" "$OUT/$1.png" >/dev/null 2>&1; st=$?
+  if [ "$size" -lt 20000 ]; then
+    if [ "$st" -eq 2 ]; then
+      log "截图损坏（$size 字节）：$1 —— 是采集侧的问题，不是界面问题"; check "截图 $1 采集完好" false; return 3
+    fi
+    [ "$i" = "1" ] || note "截图 $1" "重拍了 $i 次仍是小文件（$size 字节）——画面本身是暗的，不是采集坏了"
+  fi
   dump && cp "$OUT/_ui.xml" "$OUT/$1.xml"   # 界面树在截图之后现取，两者对应同一画面
 }
 # shot_dialog 名称：截对话框，并等到它的底板不透明为止（切换深色模式、旋转之后系统有过渡动画，
