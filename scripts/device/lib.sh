@@ -464,7 +464,8 @@ shared_flag()   { as cat "$SHARED/$1" 2>/dev/null | tr -d '\r'; }
 picp_hash()     { su_ "cd $P/files/picp/icons 2>/dev/null && sha256sum * | sha256sum" | tr -d '\r' | cut -c1-64; }
 picp_ls()       { su_ "ls -la $P/files/picp/" | tr -d '\r'; }
 picp_residue()  { picp_ls | grep -q "staging\|\.zip"; }
-hook_logs()     { adb -s "$S" logcat -d -s OptIcon/NotifHook:V OptIcon/HookLibSync:V OptIcon/SettingsVM:V OptIcon/AnipSync:V OptIcon/PicpEngine:V OptIcon/IconLibEngine:V OptIcon/AppListVM:V OptIcon/E2E:V OptIcon/Net:V 2>/dev/null | tr -d '\r'; }
+# OptIcon/Subscription（同步入口：批 W1 的格式修复日志）、OptIcon/RecipeRebake（批 W3 的重做）也在里面
+hook_logs()     { adb -s "$S" logcat -d -s OptIcon/NotifHook:V OptIcon/HookLibSync:V OptIcon/SettingsVM:V OptIcon/AnipSync:V OptIcon/PicpEngine:V OptIcon/IconLibEngine:V OptIcon/AppListVM:V OptIcon/E2E:V OptIcon/Net:V OptIcon/Subscription:V OptIcon/RecipeRebake:V 2>/dev/null | tr -d '\r'; }
 hook_has()      { hook_logs | grep -q -- "$1"; }
 wait_hook() {   # wait_hook 词 [超时秒]：等日志出现某词
   local left=$(( ${2:-90} )); while [ "$left" -gt 0 ]; do hook_has "$1" && return 0; sleep 3; left=$((left-3)); done; return 1
@@ -482,15 +483,21 @@ clear_notifications() {
   as cmd statusbar collapse
 }
 
-# ── 崩溃总闸 ──
-# 概率性的崩溃靠单个场景的断言抓不住：清日志之前先把崩溃缓冲区留底，报告末尾统一查一次
+# ── 崩溃与 ANR 总闸 ──
+# 概率性的崩溃靠单个场景的断言抓不住：清日志之前先把崩溃缓冲区留底，报告末尾统一查一次。
+# ANR（「isn't responding」）同理：它不进崩溃缓冲区，记在 events 里（am_anr，带包名）；2026-12-01 d23 第一跑时
+# 界面上盖着系统的「OptIcon isn't responding」，检查点全红却看不出原因——现在同样留底、末尾统一查
 clear_logs() {
-  adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r' >> "$OUT/crashes.log"
-  adb -s "$S" logcat -c -b all
+    adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r' >> "$OUT/crashes.log"
+    adb -s "$S" logcat -d -b events 2>/dev/null | tr -d '\r' | grep -- "am_anr" >> "$OUT/anrs.log"
+    adb -s "$S" logcat -c -b all
 }
 keep_crashes()  { adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r' >> "$OUT/crashes.log"; }
 crash_of() {     # crash_of 包名：运行期间这个进程崩过
-  { adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r'; cat "$OUT/crashes.log" 2>/dev/null; } | grep -q "Process: $1,"
+    { adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r'; cat "$OUT/crashes.log" 2>/dev/null; } | grep -q "Process: $1,"
+}
+anr_of() {       # anr_of 包名：运行期间这个进程被系统判过「没有响应」
+    { adb -s "$S" logcat -d -b events 2>/dev/null | tr -d '\r'; cat "$OUT/anrs.log" 2>/dev/null; } | grep -- "am_anr" | grep -q ",$1,"
 }
 
 # ── hook 本地规则缓存（系统界面进程自己的 cacheDir） ──
@@ -552,7 +559,8 @@ rule_sync() {
 }
 # rule_wait [超时秒] → 状态行（出现结论词时）；超时时也输出当时的状态行，但退出码非零
 # 结论词要跟得上产品文案：漏了一个，那种结局就要空等到超时才判失败（2026-11-28 盲审 BU-11f：漏了「存储空间不足」）
-rule_wait() { wait_status "$RS_TY" "ANIP synced|up to date|failed|unavailable|Invalid data|did not finish|Not enough storage space" "${1:-300}"; }
+# 「actually a PICP」是批 W1 的格式修复：源的内容认出来是 PICP 整库包、登记已改、让用户去应用图标源里同步
+rule_wait() { wait_status "$RS_TY" "ANIP synced|up to date|failed|unavailable|Invalid data|did not finish|Not enough storage space|actually a PICP" "${1:-300}"; }
 
 # plant_mirror 快照里的PNG：把它作为 com.android.shell 的共享镜像（经应用真实的写入链路，应用才删得掉）
 plant_mirror() {
