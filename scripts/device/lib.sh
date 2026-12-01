@@ -133,18 +133,31 @@ game_running() {  # 输出在跑的游戏进程名（一行）；没有则无输
   return 1
 }
 HOST_BUSY_WHY=""
-host_busy() {  # 退出码 0 = 宿主机忙，原因写进 HOST_BUSY_WHY。先看游戏进程（有就算）；再连续三次采样（间隔 10 秒）
-  local i h game              # CPU 都过高才算——别的实例开机、杀毒扫描这类瞬时尖峰不算
+# 别的会话的模拟器占多少 CPU（百分比，100 = 一个核；scripts/device/other_emu_cpu.ps1）。
+# 2026-12-01 一下午三次被测应用 ANR，主线程都卡在等渲染线程上，每次都赶上另一台无窗口模拟器占着 1.5 个核：
+# 那时总 CPU 才 30%~50%，只看总 CPU 的闸拦不住。别的模拟器忙就不跑。
+other_emu_cpu() { powershell -NoProfile -ExecutionPolicy Bypass -File "$DIR/other_emu_cpu.ps1" -Avd "$AVD_NAME" 2>/dev/null | tr -d '\r ' | head -1; }
+host_busy() {  # 退出码 0 = 宿主机忙，原因写进 HOST_BUSY_WHY。先看游戏进程（有就算）；再连续三次采样（间隔 10 秒）：
+               # CPU 都过高、或别的模拟器一直占着不少于 OTHER_EMU_MAX（默认 80，即 0.8 个核）
+  local i h game o high obusy omax   # 两项都要连续三次采样都超才算——别的实例开机、杀毒扫描这类瞬时尖峰不算
   HOST_BUSY_WHY=""
   game=$(game_running)
   if [ -n "$game" ]; then HOST_BUSY_WHY="宿主机上有游戏进程（$game）"; return 0; fi
+  omax="${OTHER_EMU_MAX:-80}"; high=0; obusy=0; h=""; o=""
   for i in 1 2 3; do
     h=$(host_load)
-    host_loaded "$h" || return 1
+    host_loaded "$h" && high=$((high + 1))
+    o=$(other_emu_cpu)
+    if [[ "$o" =~ ^[0-9]+$ ]] && [ "$o" -ge "$omax" ]; then obusy=$((obusy + 1)); else o=""; fi
     [ "$i" = "3" ] || sleep 10
   done
-  HOST_BUSY_WHY="CPU 连续三次采样都不低于 ${HOST_CPU_MAX:-60}%（最后一次 ${h%%,*}%）"
-  return 0
+  if [ "$high" -eq 3 ]; then
+    HOST_BUSY_WHY="CPU 连续三次采样都不低于 ${HOST_CPU_MAX:-60}%（最后一次 ${h%%,*}%）"; return 0
+  fi
+  if [ "$obusy" -eq 3 ]; then
+    HOST_BUSY_WHY="别的会话的模拟器连续三次采样都占着不少于 ${omax}% CPU（最后一次 ${o}%；一个核 = 100%）"; return 0
+  fi
+  return 1
 }
 
 # ── 界面 ──
