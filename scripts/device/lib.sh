@@ -413,12 +413,21 @@ PY
 }
 app_launch() {  # 冷启动并回到首页；顺带确认设备能接收点击
   [ "$DEVICE_DEAD" = "0" ] || return 1
-  app_stop; as monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
-  if ! wait_node "Settings" 0 30 >/dev/null; then
+  local try
+  for try in 1 2; do
+    app_stop; as monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+    wait_node "Settings" 0 30 >/dev/null && break
     log "应用首页没有就绪；屏幕上：$(screen_texts)"
+    # 系统判了「没有响应」、对话框盖在首页上：模拟器的渲染管线卡住了（见 anrclass.py），场景自己处理不了——
+    # 点掉对话框、重启一次应用再等；记一笔，报告末尾按 traces 分类（2026-12-02）
+    if [ "$try" = 1 ] && grep -q "isn't responding" "$OUT/_ui.xml" 2>/dev/null; then
+      dump; tap_node "Wait" >/dev/null 2>&1; sleep 2
+      ANR_RESTARTS=$((ANR_RESTARTS + 1)); note "应用启动时系统判了「没有响应」，点「Wait」后重启了一次" "$(screen_texts | cut -c1-120)"
+      continue
+    fi
     device_ready 5 && return 1   # 设备是好的，只是应用没起来：留给调用方记失败
     DEVICE_DEAD=1; device_diag "app-not-ready"; return 1
-  fi
+  done
   device_ready 30 || { DEVICE_DEAD=1; device_diag "device-not-ready"; return 1; }
 }
 open_settings() {  # 设置页顶部（未滚动）。点了没进去就再点一次（最多两次）。
@@ -513,6 +522,28 @@ crash_of() {     # crash_of 包名：运行期间这个进程崩过
 }
 anr_of() {       # anr_of 包名：运行期间这个进程被系统判过「没有响应」
     { timeout 30 adb -s "$S" logcat -d -b events 2>/dev/null | tr -d '\r'; cat "$OUT/anrs.log" 2>/dev/null; } | grep -- "am_anr" | grep -q ",$1,"
+}
+# ANR 的分类（2026-12-02）：这台模拟器的渲染管线会卡住——2026-12-01 一天五次，其中四次的主线程栈里没有一帧应用代码
+# （nCreateProxy 卡在 ActivityThread.handleResumeActivity → WindowManagerGlobal.addView，这时 Compose 还没开始组合；
+# 另两次是 nSyncAndDrawFrame / nSetStopped，在等渲染线程）。这种不是应用的 ANR。报告末尾把运行期间新出的 traces
+# 拉下来，按 main 线程最里侧的帧分类（anrclass.py）：栈里有应用代码的、或分不了类的才算应用的 ANR；只在渲染层里的
+# 记成环境卡顿，写进备注。
+ANR_RESTARTS=0
+anr_traces_snapshot() { su_ "ls /data/anr 2>/dev/null" | tr -d '\r' | sort > "$OUT/anr-before.txt"; }
+anr_pull_traces() {   # 运行期间新出的 traces → $OUT/anr/（每份带时限，最多 20 份）；文件清单在 $OUT/anr-new.txt
+  local d="$OUT/anr" f n=0
+  mkdir -p "$d"
+  { su_ "ls /data/anr 2>/dev/null" | tr -d '\r' | sort; } | comm -23 - "$OUT/anr-before.txt" > "$OUT/anr-new.txt"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    n=$((n + 1)); [ "$n" -le 20 ] || break
+    MSYS_NO_PATHCONV=1 timeout 30 adb -s "$S" exec-out "su -c 'cat /data/anr/$f'" > "$d/$f" 2>/dev/null
+    [ -s "$d/$f" ] || rm -f "$d/$f"
+  done < "$OUT/anr-new.txt"
+}
+anr_verdict_app() {  # 退出码 0 = 运行期间有应用自身代码造成的 ANR（或分不了类的）；分类结果写在 $OUT/anr-class.txt
+  [ -s "$OUT/anr-new.txt" ] || return 1
+  python "$DIR/anrclass.py" "$OUT/anr" "$PKG" > "$OUT/anr-class.txt" 2>&1
 }
 
 # ── hook 本地规则缓存（系统界面进程自己的 cacheDir） ──

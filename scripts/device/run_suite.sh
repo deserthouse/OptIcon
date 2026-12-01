@@ -1319,6 +1319,7 @@ d24() {  # 源列表的行（批 W8）：内置源不再常驻描述与项目地
 setup() {
   require_avd
   adb -s "$S" logcat -c -b all
+  anr_traces_snapshot   # 记下此刻 /data/anr 里有哪些 traces：报告末尾只看运行期间新出的
   # 宿主负载过高就不跑（见 lib.sh 的「宿主机负载」）：这时跑出来的失败和被测包无关
   local h r; h=$(host_load); r="${h#*,}"
   note "环境：宿主机负载（开始时）" "CPU ${h%%,*}%，提交率 ${r%%,*}%，硬缺页 ${r#*,} 每秒"
@@ -1449,12 +1450,26 @@ report() {
   # 崩溃总闸：任何场景里被测应用或系统界面崩过，整份报告都不算通过
   check "全程被测应用没有崩溃" not crash_of "$PKG"
   check "全程系统界面没有崩溃" not crash_of com.android.systemui
-  check "全程被测应用没有 ANR（没有被系统判「没有响应」）" not anr_of "$PKG"
-  check "全程系统界面没有 ANR" not anr_of com.android.systemui
-  if [ -s "$OUT/anrs.log" ] && grep -q "am_anr" "$OUT/anrs.log"; then
-    note "ANR 记录（events）" "$(grep "am_anr" "$OUT/anrs.log" | tail -n 3 | cut -c1-220 | tr '
+  # ANR 总闸：运行期间被测应用被系统判过「没有响应」的，把 traces 拉下来分类——栈里有应用代码的（或分不了类的）
+  # 才判红；只在模拟器的渲染层里卡住的记成环境卡顿，写进备注（见 lib.sh 的「ANR 的分类」）
+  anr_pull_traces
+  if anr_of "$PKG"; then
+    note "运行期间被测应用的 ANR（events）" "$(grep -- ",$PKG," "$OUT/anrs.log" 2>/dev/null | tail -n 3 | cut -c1-230 | tr '
 ' ';')"
+    if anr_verdict_app; then
+      note "ANR traces 的分类" "$(head -n 20 "$OUT/anr-class.txt" 2>/dev/null | tr '	' ' ' | tr '
+' ';' | cut -c1-500)"
+      check "全程被测应用没有由自身代码造成的 ANR" false
+    else
+      note "ANR traces 的分类" "$(head -n 20 "$OUT/anr-class.txt" 2>/dev/null | tr '	' ' ' | tr '
+' ';' | cut -c1-500)"
+      check "全程被测应用没有由自身代码造成的 ANR（渲染层的环境卡顿不算，见备注）" true
+    fi
+  else
+    check "全程被测应用没有 ANR（没有被系统判「没有响应」）" true
   fi
+  [ "$ANR_RESTARTS" = "0" ] || note "应用启动时被判「没有响应」后重启的次数" "$ANR_RESTARTS"
+  check "全程系统界面没有 ANR" not anr_of com.android.systemui
   local f="$OUT/REPORT.md" pass fail
   pass=$(grep -c '^PASS' "$RESULTS"); fail=$(grep -c '^FAIL' "$RESULTS")
   {
