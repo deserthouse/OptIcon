@@ -405,6 +405,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         _aniaSyncFailed.value = false
         _aniaSyncStatus.value = ctx.getString(io.github.deserthouse.opticon.R.string.sync_preparing)
         val sourceUrl = PreferenceManager.getSourceUrl(_activeAniaSource.value)
+        val sourceId = _activeAniaSource.value   // 用户点的就是这个源：同步中途按内容改格式时改的才是它
         // V3 (batch SYNC): route by the source's declared format, not url prefix
         val sourceFormat = PreferenceManager.getSourceFormat(_activeAniaSource.value)
         // 同步预计会走的格式。收尾时「旧版规则文件要不要导入」用的是同一个判断（X-21）；批 W1 之后同步中途可能
@@ -423,6 +424,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                             _aniaSyncFailed.value = false
                             _aniaSyncStatus.value = r.errorMessage
                                 ?: ctx.getString(io.github.deserthouse.opticon.R.string.sync_failed)
+                        } else if (r.success && r.usedFormat != null && r.usedFormat != routedFormat) {
+                            // 批 W1：同步中途按内容改了登记的格式（旧版 JSON → ANIP 资源包）并把同步做完了。
+                            // 列表里的格式要跟着刷新：不刷新的话，同一页上点「编辑订阅源」还显示旧格式，
+                            // 顺手保存就把它写回去了（对抗自查 F-6，2026-12-01）。收尾按实际走的格式
+                            refreshSources()
+                            finishAniaSync(ctx, routedFormat, r)
                         } else if (r.formatRepaired != null) {
                             // 批 W1：源的实际格式与登记不符，已经改好。不是失败——提示去另一个列表里同步，
                             // 列表与选中项跟着刷新（源离开通知图标源列表时选中项已回到内置源）
@@ -434,53 +441,64 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                             _aniaSyncFailed.value = true
                             _aniaSyncStatus.value = r.errorMessage
                                 ?: ctx.getString(io.github.deserthouse.opticon.R.string.sync_failed)
-                        } else if (!r.wasChanged) {
-                            _aniaSyncFailed.value = false
-                            // 上游没有新版本：快照没动。但共享目录里的镜像不一定还齐（被清掉、上一次收尾
-                            // 中途被杀、镜像时写失败）——先核实，缺了就补发（盲审 BU-02）。
-                            // 「…发布到通知栏没有完成——请再同步一次」这条恢复路径靠的就是它。
-                            val published = try {
-                                ruleSyncFinisher(ctx, followUpFormat(routedFormat, r)).repairIfNeeded()
-                            } catch (t: Throwable) {
-                                TraceLogger.w(TAG, "rule sync follow-up crashed: $t")
-                                false
-                            }
-                            _aniaSyncFailed.value = !published
-                            // 上游没有新版本：文案带上游版本（批 UP-U4）；旧版规则源没有版本可报，用原来的说法
-                            _aniaSyncStatus.value = if (published) {
-                                ruleSyncStatus(ctx, RuleSyncStatus.upToDate(r.iconCount, r.tag, r.versionTime))
-                            } else {
-                                ctx.getString(io.github.deserthouse.opticon.R.string.sync_anip_done_incomplete)
-                            }
                         } else {
-                            _aniaIconCount.value = r.iconCount
-                            // 收尾单独兜底（独立复审 D-04）：走到这里规则库已经同步成功，收尾
-                            // （镜像、撤销清理、版本戳）出异常不能报成「同步失败」。状态行也等收尾
-                            // 结束再写——此前状态行先说「已同步」，同步指示却还要转好几秒。
-                            val followUpOk = try {
-                                val followFormat = followUpFormat(routedFormat, r)
-                                finishRuleSync(ctx, followFormat, r.revokedPackages)
-                            } catch (t: Throwable) {
-                                TraceLogger.w(TAG, "rule sync follow-up crashed: $t")
-                                false
-                            }
-                            _aniaSyncFailed.value = !followUpOk
-                            _aniaSyncStatus.value = if (followUpOk) {
-                                ruleSyncStatus(ctx, RuleSyncStatus.done(r.iconCount, r.tag, r.versionTime))
-                            } else {
-                                ctx.getString(io.github.deserthouse.opticon.R.string.sync_anip_done_incomplete)
-                            }
+                            finishAniaSync(ctx, routedFormat, r)
                         }
-                        _aniaSyncing.value = false
+                            _aniaSyncing.value = false
                         }.onFailure { e ->
                             TraceLogger.w(TAG, "ania sync callback failed: ${e.message}")
                             _aniaSyncFailed.value = true
                             _aniaSyncStatus.value = ctx.getString(io.github.deserthouse.opticon.R.string.sync_failed)
                             _aniaSyncing.value = false
                         }
-                    }
+                    },
+                    sourceId = sourceId
                 )
             }
+        }
+    }
+
+    /**
+     * 同步成功之后的收尾与状态行（在同步线程上调；调用方兜异常）。
+     * 「已是最新」只核实共享目录里的镜像，缺了才补发；有新版本走完整收尾。两处都按同步实际走的格式判断。
+     */
+    private fun finishAniaSync(ctx: Context, routedFormat: io.github.deserthouse.opticon.domain.SourceFormat, r: SubscriptionManager.SyncResult) {
+        if (!r.wasChanged) {
+            _aniaSyncFailed.value = false
+            // 上游没有新版本：快照没动。但共享目录里的镜像不一定还齐（被清掉、上一次收尾
+            // 中途被杀、镜像时写失败）——先核实，缺了就补发（盲审 BU-02）。
+            // 「…发布到通知栏没有完成——请再同步一次」这条恢复路径靠的就是它。
+            val published = try {
+                ruleSyncFinisher(ctx, followUpFormat(routedFormat, r)).repairIfNeeded()
+            } catch (t: Throwable) {
+                TraceLogger.w(TAG, "rule sync follow-up crashed: $t")
+                false
+            }
+            _aniaSyncFailed.value = !published
+            // 上游没有新版本：文案带上游版本（批 UP-U4）；旧版规则源没有版本可报，用原来的说法
+            _aniaSyncStatus.value = if (published) {
+                ruleSyncStatus(ctx, RuleSyncStatus.upToDate(r.iconCount, r.tag, r.versionTime))
+            } else {
+                ctx.getString(io.github.deserthouse.opticon.R.string.sync_anip_done_incomplete)
+            }
+            return
+        }
+        _aniaIconCount.value = r.iconCount
+        // 收尾单独兜底（独立复审 D-04）：走到这里规则库已经同步成功，收尾
+        // （镜像、撤销清理、版本戳）出异常不能报成「同步失败」。状态行也等收尾
+        // 结束再写——此前状态行先说「已同步」，同步指示却还要转好几秒。
+        val followUpOk = try {
+            val followFormat = followUpFormat(routedFormat, r)
+            finishRuleSync(ctx, followFormat, r.revokedPackages)
+        } catch (t: Throwable) {
+            TraceLogger.w(TAG, "rule sync follow-up crashed: $t")
+            false
+        }
+        _aniaSyncFailed.value = !followUpOk
+        _aniaSyncStatus.value = if (followUpOk) {
+            ruleSyncStatus(ctx, RuleSyncStatus.done(r.iconCount, r.tag, r.versionTime))
+        } else {
+            ctx.getString(io.github.deserthouse.opticon.R.string.sync_anip_done_incomplete)
         }
     }
 

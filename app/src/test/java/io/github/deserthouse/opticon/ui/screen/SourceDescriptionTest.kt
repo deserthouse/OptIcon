@@ -39,6 +39,20 @@ class SourceDescriptionTest {
     }
 
     @Test
+    fun `a line that merely starts with http is not a link`() {
+        // 对抗自查 F-10：说明文字以 http 开头不是地址——点下去没有应用能打开
+        assertNull(descriptionLink("see\nhttp-only mirror"))
+        assertNull(descriptionLink("https://"))        // 没有主机名
+        assertNull(descriptionLink("see https:// two parts"))   // 中间有空白
+    }
+
+    @Test
+    fun `an inline link does not swallow the punctuation after it`() {
+        assertEquals("https://x.dev", descriptionLink("Homepage is https://x.dev.", findInline = true))
+        assertEquals("https://x.dev/a", descriptionLink("主页：https://x.dev/a）。", findInline = true))
+    }
+
+    @Test
     fun `no link gives null`() {
         assertNull(descriptionLink("just a description"))
         assertNull(descriptionLink("", findInline = true))

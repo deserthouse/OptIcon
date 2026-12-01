@@ -221,10 +221,11 @@ fun SettingsScreen(navController: NavController, viewModel: SettingsViewModel = 
 
 
             // ── 通知图标样式（模块对 shade 的行为） ──
-            // 批 W U28：这一项对应的 hook 只在 Android 17 上存在（NotificationIconStyleProviderImpl
-            // .shouldShowAppIcon，17 以下装不上），低版本上显示出来只会误导——整个分区不渲染，偏好照旧保留。
+            // 批 W U28：「下拉通知区域图标」这一项对应的 hook 只在 Android 17 上存在（NotificationIconStyleProviderImpl
+            // .shouldShowAppIcon，17 以下装不上），低版本上显示出来只会误导——只藏这一行，分区标题照旧
+            // （下面还有「强制单色」；标题跟着藏掉的话那张卡就没有分组了）。
+            SectionTitle(stringResource(R.string.notif_style_section))
             if (SdkGates.showShadeIconRow(android.os.Build.VERSION.SDK_INT)) {
-                SectionTitle(stringResource(R.string.notif_style_section))
                 SettingsCard {
                     var showShadeSheet by remember { mutableStateOf(false) }
                     val shadeModeLabel = when (shadeAppIconMode) {

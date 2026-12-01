@@ -132,7 +132,10 @@ object SubscriptionManager {
         sourceUrl: String? = null,
         sourceFormat: SourceFormat? = null,
         onProgress: ((String) -> Unit)? = null,
-        onResult: (SyncResult) -> Unit
+        onResult: (SyncResult) -> Unit,
+        /** 发起同步时选中的源。带上它，同步中途「按内容改格式」改的才是用户点的那个源——
+         *  不带的话要到同步线程上现读选中项，用户这时切了源就会改到另一个头上（对抗自查 F-12） */
+        sourceId: String? = null
     ) {
         if (!SyncGate.tryAcquire()) {
             onResult(SyncResult(false, errorMessage = context.txt(R.string.sync_busy), busy = true))
@@ -147,7 +150,7 @@ object SubscriptionManager {
             onResult(result)
         }
         try {
-            syncHoldingGate(context, sourceUrl, sourceFormat, onProgress, ::deliver)
+            syncHoldingGate(context, sourceUrl, sourceFormat, onProgress, ::deliver, allowRepair = true, sourceId = sourceId)
         } catch (e: Exception) {
             TraceLogger.w(TAG, "sync failed unexpectedly: $e")
             if (!delivered) deliver(SyncResult(false, errorMessage = context.txt(R.string.sync_failed)))
@@ -161,8 +164,9 @@ object SubscriptionManager {
         sourceUrl: String?,
         sourceFormat: SourceFormat?,
         onProgress: ((String) -> Unit)?,
-        onResult: (SyncResult) -> Unit
-    ) = syncHoldingGate(context, sourceUrl, sourceFormat, onProgress, onResult, allowRepair = true)
+        onResult: (SyncResult) -> Unit,
+        sourceId: String? = null
+    ) = syncHoldingGate(context, sourceUrl, sourceFormat, onProgress, onResult, allowRepair = true, sourceId = sourceId)
 
     /**
      * [allowRepair]：这一次同步里还能不能修源的格式——修过一次之后按新格式重进，不再修（不会来回改）。
@@ -177,9 +181,10 @@ object SubscriptionManager {
         sourceFormat: SourceFormat?,
         onProgress: ((String) -> Unit)?,
         onResult: (SyncResult) -> Unit,
-        allowRepair: Boolean
+        allowRepair: Boolean,
+        sourceId: String? = null
     ) {
-        val activeId = registry.activeAniaSourceId()
+        val activeId = sourceId ?: registry.activeAniaSourceId()
         val url = sourceUrl ?: registry.url(activeId)
         if (url == null) {
             onResult(SyncResult(false, errorMessage = context.txt(R.string.sync_no_source)))
@@ -280,7 +285,7 @@ object SubscriptionManager {
             }
             registry.repairFormat(repairableId, format, actual)
             // 其实是 ANIP 资源包：格式已改好，当次同步按新格式做完
-            syncHoldingGate(context, sourceUrl, actual, onProgress, onResult, allowRepair = false)
+            syncHoldingGate(context, sourceUrl, actual, onProgress, onResult, allowRepair = false, sourceId = sourceId)
             return
         }
         if (fetch.truncated) {

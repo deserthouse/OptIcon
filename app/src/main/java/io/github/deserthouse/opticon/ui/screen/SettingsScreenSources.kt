@@ -245,11 +245,14 @@ internal fun EditSourceDialog(
 ) {
     var name by rememberSaveable(source.id) { mutableStateOf(source.name) }
     var url by rememberSaveable(source.id) { mutableStateOf(source.url) }
-    var desc by rememberSaveable(source.id) { mutableStateOf(source.description) }
     // 待确认格式的源（修复批 X-02）不预选任何格式：用户必须选定一个才能保存。
     var format by rememberSaveable(source.id) {
         mutableStateOf<SourceFormat?>(source.format.takeUnless { it == SourceFormat.UNSPECIFIED })
     }
+    // 内置源的介绍在列表里不再常驻（批 W8）：这个只读对话框是还看得到它的地方。内置源的 description 字段是空的，
+    // 介绍在字符串资源里（对抗自查 F-8：此前这里是一个空的「描述」框）
+    val intro = if (isBuiltin) getSourceDescription(source) else null
+    var desc by rememberSaveable(source.id) { mutableStateOf(intro ?: source.description) }
     // 批 W U14：地址必须合法才能保存 / 复制为自定义源（旧版存进来的明文地址会在这里被要求改正）
     val urlCheck = SourceUrl.check(url, allowLoopbackHttp = BuildConfig.DEBUG)
     val urlError = shownUrlProblem(urlCheck)
@@ -427,8 +430,9 @@ internal fun SourceSection(
                 // ME-10: row reads as name + selection + overflow; edit/delete
                 // moved into the menu (delete keeps its O-4 confirm dialog).
                 var rowMenuOpen by remember(source.id) { mutableStateOf(false) }
-                // 批 W8（2026-11-30 审查）：内置源的介绍与项目主页收进「⋮」菜单——那两三行是读一次就够的
-                // 静态说明，常驻在列表里把「当前源 / 最近同步 / 要处理的问题」挤到下面。自定义源照旧显示。
+                // 批 W8（2026-11-30 审查）：内置源的介绍不再常驻在列表里——那两三行是读一次就够的静态说明，
+                // 常驻会把「当前源 / 最近同步 / 要处理的问题」挤到下面。项目主页收进「⋮」菜单，介绍在「编辑订阅源」
+                // 的只读对话框里还看得到；自定义源照旧显示自己的说明。
                 val builtin = PreferenceManager.isBuiltinSource(source.id)
                 val builtinLink = if (builtin) descriptionLink(getSourceDescription(source), findInline = true) else null
                 Row(Modifier.fillMaxWidth()
@@ -443,7 +447,8 @@ internal fun SourceSection(
                             if (builtinLink != null) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.source_project_page)) },
-                                    onClick = { rowMenuOpen = false; ctx.startActivity(Intent(Intent.ACTION_VIEW, builtinLink.toUri())) }
+                                    // 没有应用能打开这种地址时不让它崩（极少数精简过的系统）
+                                    onClick = { rowMenuOpen = false; runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, builtinLink.toUri())) } }
                                 )
                             }
                             DropdownMenuItem(
@@ -466,8 +471,8 @@ internal fun SourceSection(
                     val fullDesc = description.orEmpty()
                     val lines = fullDesc.split("\n")
                     val linkUrl = descriptionLink(fullDesc)
-                    // Q14：描述仅一行 URL 时不再把同一 URL 又当描述文本渲染
-                    val descText = lines.filterNot { it == linkUrl }.joinToString("\n")
+                    // Q14：描述仅一行 URL 时不再把同一 URL 又当描述文本渲染（地址行前后带了空格也一样）
+                    val descText = lines.filterNot { it.trim() == linkUrl }.joinToString("\n")
                     Column(Modifier.padding(start = 68.dp, end = 16.dp)) {
                         if (needsFormat) {
                             Text(
@@ -481,7 +486,7 @@ internal fun SourceSection(
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .clip(OptShapes.small)
-                                .clickable { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(linkUrl))) }
+                                .clickable { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(linkUrl))) } }
                                 .padding(vertical = 6.dp)) {
                                 Text(linkUrl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.width(4.dp))
