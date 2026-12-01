@@ -34,17 +34,27 @@ object IconEngine {
      *
      * 前景层是一整块实心图时（有的应用把底色也画进了前景层，2026-12-01 设备实证：AdHammer 的前景层是一整块绿底），
      * 按透明度取轮廓只会得到一个实心方块。这时改按颜色对比把图形取出来（与扁平图标包同一套键控 [IconTint.glyphKeyWhite]），
-     * 取不出来就不烘——返回 null，调用方照常报「做不出合规的图标」。
+     * 取不出来就不烘：[guard] 以 redraw guard 开头，详情页的预览与保存据此提示「换一个来源」（对抗自查 F-2）。
      */
-    fun bakeAdaptiveForeground(fg: Bitmap, scale: Float): Bitmap? {
+    data class AdaptiveBake(val bitmap: Bitmap?, val guard: String? = null)
+
+    fun bakeAdaptiveForeground(fg: Bitmap, scale: Float): Bitmap? = bakeAdaptiveForegroundResult(fg, scale).bitmap
+
+    fun bakeAdaptiveForegroundResult(fg: Bitmap, scale: Float): AdaptiveBake {
         val block = IconNormalizer.isOpaqueBlock(
             { x, y -> (fg.getPixel(x, y) ushr 24) and 0xFF }, fg.width, fg.height
         )
-        val keyed = if (block) IconTint.glyphKeyWhite(fg) ?: return null else null
+        val keyed = if (block) {
+            IconTint.glyphKeyWhite(fg)
+                ?: return AdaptiveBake(null, "redraw guard: adaptive foreground is a solid block and its glyph could not be keyed")
+        } else null
         val normalized = IconNormalizer.normalize(keyed ?: fg)
-        if (keyed != null) keyed.recycle()
-        val white = if (keyed != null) normalized else IconTint.toWhite(normalized) ?: return null
-        return applyAdaptiveScale(white, scale)
+        keyed?.recycle()
+        val white = if (keyed != null) normalized else IconTint.toWhite(normalized) ?: return AdaptiveBake(null)
+        if (white !== normalized) normalized.recycle()
+        val scaled = applyAdaptiveScale(white, scale)
+        if (scaled !== white) white.recycle()
+        return AdaptiveBake(scaled)
     }
 
     /** OI-07: scale application shared by adaptive paths (0.5..1.5, 1.0 = no-op). */

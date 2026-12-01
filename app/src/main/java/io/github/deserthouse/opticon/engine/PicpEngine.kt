@@ -128,7 +128,8 @@ object PicpEngine {
     ): SyncEnd = try {
         val end = executeSync(context, url, cacheDir, token, onProgress)
         // 磁盘状态已定（清理在编排函数返回前完成），内存里的包集合与磁盘对齐之后才回调
-        packages = readFromDisk(context).packages
+        readFromDisk(context, cacheDir)
+        indexLoadedFrom = cacheDir.absolutePath
         end
     } catch (t: Throwable) {
         TraceLogger.w(TAG, "PICP sync thread died: $t")
@@ -176,17 +177,23 @@ object PicpEngine {
         SyncEnd.Failed(context.txt(R.string.picp_fail_generic, e.message ?: ""))
     }
 
+    /** 这一进程里已经从哪个目录读过索引。空库也是读过的结果：此前拿「包集合非空」当已加载，没同步过或库里全是空文件时每张卡片都重扫目录。 */
+    @Volatile
+    private var indexLoadedFrom: String? = null
+
     private fun ensureIndex(context: Context) {
-        if (packages.isNotEmpty()) return
+        val cacheDir = File(context.filesDir, CACHE_DIR)
+        val dir = cacheDir.absolutePath
+        if (packages.isNotEmpty() || indexLoadedFrom == dir) return
         synchronized(indexLock) {
-            if (packages.isNotEmpty()) return
-            packages = readFromDisk(context).packages
+            if (packages.isNotEmpty() || indexLoadedFrom == dir) return
+            readFromDisk(context, cacheDir)
+            indexLoadedFrom = dir
         }
     }
 
     /** 读路径：收敛中间态；暂存目录与遗留归档只在没有同步在跑时才清（判断与清理之间不留缝隙）。 */
-    private fun readFromDisk(context: Context): PicpLibrary.Loaded {
-        val cacheDir = File(context.filesDir, CACHE_DIR)
+    private fun readFromDisk(context: Context, cacheDir: File = File(context.filesDir, CACHE_DIR)): PicpLibrary.Loaded {
         val loaded = try {
             SyncGate.ifIdle(
                 whenIdle = { PicpLibrary.readPackages(cacheDir, clearStaging = true) },
@@ -196,6 +203,7 @@ object PicpEngine {
             TraceLogger.w(TAG, "PICP library read failed: $e")
             PicpLibrary.Loaded(emptySet(), PicpLibrary.IndexSource.NONE)
         }
+        packages = loaded.packages
         if (loaded.source != PicpLibrary.IndexSource.INNER) {
             TraceLogger.i(TAG, "PICP index source: ${loaded.source} (${loaded.packages.size} packages)")
         }

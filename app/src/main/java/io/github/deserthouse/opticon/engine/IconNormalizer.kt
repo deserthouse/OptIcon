@@ -33,9 +33,13 @@ object IconNormalizer {
     const val EDGE_MARGIN = 1
     /** 不透明的像素占到这个比例以上，就当「整张图都是实的」（应用把底色也画进了自适应图标的前景层）。 */
     const val OPAQUE_BLOCK_MIN = 0.9f
+    /** 判「实心」时算作不透明的最低 alpha。与 [IconTint.glyphKeyWhite] 统计主色的门槛（> 128）一致：
+     *  半透明的光晕（alpha 40~120）铺满画布的前景层不算实心——按颜色键控时它的像素不计入主色，
+     *  真正的图形反而会被当成底色抠掉（对抗自查 F-3，2026-12-01）。 */
+    const val OPAQUE_ALPHA_MIN = 128
 
     /**
-     * 这张图是不是一整块实心的图：不透明（alpha ≥ [CONTENT_ALPHA_MIN]）的像素占 [OPAQUE_BLOCK_MIN] 以上。
+     * 这张图是不是一整块实心的图：不透明（alpha > [OPAQUE_ALPHA_MIN]）的像素占 [OPAQUE_BLOCK_MIN] 以上。
      * 自适应图标的前景层有的应用连底色一起画了进去（2026-12-01 设备实证：AdHammer 的前景层是一整块绿底）——
      * 这时按透明度取轮廓得到的是一个实心方块，不能当通知图标。
      */
@@ -46,7 +50,7 @@ object IconNormalizer {
         if (w <= 0 || h <= 0) return false
         var opaque = 0
         for (y in 0 until h) for (x in 0 until w) {
-            if (alphaAt(x, y) >= CONTENT_ALPHA_MIN) opaque++
+            if (alphaAt(x, y) > OPAQUE_ALPHA_MIN) opaque++
         }
         return opaque.toFloat() / (w * h) >= limit
     }
@@ -123,8 +127,9 @@ object IconNormalizer {
         val source = Bitmap.createBitmap(bitmap, crop[0], crop[1], cropW, cropH)
         Canvas(output).drawBitmap(
             source, null, RectF(p.left, p.top, p.right, p.bottom),
-            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FLAG_FILTER_BITMAP)
         )
+        if (source !== bitmap) source.recycle()
         return output
     }
 }

@@ -48,6 +48,8 @@ class IconNormalizerTest {
         assertTrue(!IconNormalizer.isOpaqueBlock(alphaOf(square(20, 75, 20, 75)), 96, 96))
         // 低 alpha 的光晕不算不透明
         assertTrue(!IconNormalizer.isOpaqueBlock({ _, _ -> 10 }, 96, 96))
+        // 铺满画布的半透明光晕（alpha 40~120）也不算：按颜色键控时它不计入主色，当成实心图会把图形当底色抠掉
+        assertTrue(!IconNormalizer.isOpaqueBlock({ x, _ -> if (x < 48) 255 else 120 }, 96, 96))
         // 空图不算
         assertTrue(!IconNormalizer.isOpaqueBlock({ _, _ -> 255 }, 0, 0))
     }
