@@ -336,6 +336,24 @@ class PublishCoreInvariantsTest {
         assertFalse(sharedBak.exists())
     }
 
+    // ━━ 对抗自查 F-7：发布没送到共享位就失败 → 私有那一份也要回到旧图 ━━
+
+    @Test
+    fun `compensate puts the private artifact back even when the shared one was never touched`() {
+        newCore()
+        val path = core.prepare("com.a", NEW, null, NEW_CFG)!!.newPath   // 只为拿到私有产物的路径
+        File(path).writeBytes(OLD)
+        store.delivered["com.a"] = OLD.copyOf()
+        val op = core.prepare("com.a", NEW, OLD_CFG, NEW_CFG)!!
+        assertArrayEquals(NEW, File(path).readBytes())                  // prepare 已经把私有那份换成新图
+        assertTrue(core.record(op))
+        store.refuseDeliver = true
+        assertFalse(core.publish(op))                                   // 交付被拒：共享位还是旧图
+        assertTrue(core.compensate(op))
+        assertArrayEquals(OLD, store.readDelivered("com.a"))
+        assertArrayEquals("私有那一份也要回到旧图", OLD, File(path).readBytes())
+    }
+
     // ━━ V07：恢复走共享快照（无私有备份、交付位错位、补偿曾失败） ━━
 
     @Test

@@ -252,6 +252,10 @@ class PublishCore(
                 // 交付位未被本事务改动（仍等于快照）→ 已是一致态，免重发
                 val current = store.readDelivered(op.pkg)
                 if (current != null && current.contentEquals(bytes)) {
+                    // 交付位没被本事务动过（发布在送到之前就失败了）：共享位免重发，但私有那一份在 prepare 时
+                    // 已经换成新图——也要写回旧图，否则私有 / 共享两份不一致，complete 再把备份删掉就对不回来了
+                    // （对抗自查 F-7，2026-12-01）
+                    File(op.newPath).writeBytes(bytes)
                     log.i("compensate: shared artifact already consistent for ${op.pkg}")
                     return true
                 }

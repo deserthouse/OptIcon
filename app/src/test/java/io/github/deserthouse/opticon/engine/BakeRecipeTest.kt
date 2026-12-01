@@ -82,6 +82,46 @@ class BakeRecipeTest {
     }
 
     @Test
+    fun `an app the user changed while the rebake was waiting is left alone`() = runBlocking {
+        // 对抗自查 F-1：批与批之间让出的空档里，用户把 com.b 改成了图标包、把 com.c 关掉了——
+        // 轮到它们时按当前配置再判一次，不拿启动时记下的旧配置去覆盖用户刚保存的
+        val live = linkedMapOf("com.a" to adaptive("com.a"), "com.b" to adaptive("com.b"), "com.c" to adaptive("com.c"))
+        val baked = ArrayList<String>()
+        val outcome = RecipeRebake(
+            loadConfigs = { live.values.toList() }, recipeOf = { 0 },
+            bake = { cfg -> Baked(cfg.pkg) },
+            publish = { cfg, _, _ -> baked += cfg.pkg; true },
+            withPipeline = { _, block -> block() },
+            yieldBetweenBatches = {
+                live["com.b"] = adaptive("com.b").copy(assetSubStrategy = AssetSubStrategy.ICON_PACK)
+                live["com.c"] = adaptive("com.c", enabled = false)
+            },
+            batchSize = 1,
+        ).run()
+        assertEquals(listOf("com.a"), outcome.rebaked)
+        assertEquals(listOf("com.b", "com.c"), outcome.skipped)
+        assertEquals(listOf("com.a"), baked)   // 改过 / 关掉的那两个既没烘焙也没发布
+        assertTrue(outcome.failed.isEmpty())
+    }
+
+    @Test
+    fun `an app removed from the enabled list while the rebake was waiting is left alone`() = runBlocking {
+        val live = linkedMapOf("com.a" to adaptive("com.a"), "com.b" to adaptive("com.b"))
+        val baked = ArrayList<String>()
+        val outcome = RecipeRebake(
+            loadConfigs = { live.values.toList() }, recipeOf = { 0 },
+            bake = { cfg -> Baked(cfg.pkg) },
+            publish = { cfg, _, _ -> baked += cfg.pkg; true },
+            withPipeline = { _, block -> block() },
+            yieldBetweenBatches = { live.remove("com.b") },
+            batchSize = 1,
+        ).run()
+        assertEquals(listOf("com.a"), outcome.rebaked)
+        assertEquals(listOf("com.b"), outcome.skipped)
+        assertEquals(listOf("com.a"), baked)
+    }
+
+    @Test
     fun `a bake exception or a publish failure is reported and does not stop the other apps`() = runBlocking {
         val configs = listOf(adaptive("com.a1"), picp, adaptive("com.a3"), adaptive("com.boom"))
         val outcome = RecipeRebake(
