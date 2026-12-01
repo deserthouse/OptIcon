@@ -3,6 +3,7 @@
 用法：
   python radios.py <ui.xml> [密度 px/dp]              打印每一行
   python radios.py <ui.xml> <密度> _picp_checked      标题为 PICP zipball 的行被选中 → 退出码 0
+  python radios.py <ui.xml> <密度> _checked 标题     标题为「标题」的那一行被选中 → 退出码 0
   python radios.py <ui.xml> <密度> _none_checked      没有任何一行被选中 → 退出码 0
   python radios.py <ui.xml> <密度> _min_48            所有行高都不低于 48dp → 退出码 0
   python radios.py <ui.xml> <密度> _grouped           选项之间的空隙明显大于一项内部「标题 → 描述」的空隙 → 退出码 0
@@ -42,6 +43,9 @@ def main():
     rows = rows_of(io.open(xml, encoding="utf-8", errors="replace").read())
     if mode == "_picp_checked":
         sys.exit(0 if any(c and any(t == "PICP zipball" for _, _, t in ts) for _, c, ts in rows) else 1)
+    if mode == "_checked":
+        title = sys.argv[4] if len(sys.argv) > 4 else ""
+        sys.exit(0 if title and any(c and any(t == title for _, _, t in ts) for _, c, ts in rows) else 1)
     if mode == "_none_checked":
         sys.exit(0 if rows and not any(c for _, c, _ in rows) else 1)
     if mode == "_min_48":

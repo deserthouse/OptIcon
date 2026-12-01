@@ -973,6 +973,11 @@ d17() {  # 按内容修复源的格式（批 W1）：登记的格式与下载到
   check_eq "D17 ② 快照里的 PNG 数仍是 924（没有被旧文件增减）" "$(rule_count)" 924
   check "D17 ② 旧版规则文件本身还在（同步不动它）" su_ "test -s $P/files/icon_rules.json"
   dump; check "D17 ② 它仍在通知图标源分区" placed notif "W1Zip"
+  # 同步中途改了格式之后，设置页的源列表要跟着刷新：同一页上点「编辑订阅源」，选中的就是新格式
+  # （对抗自查 F-6：不刷新的话这里还显示旧格式，顺手保存就把它写回去了）
+  dump; tap_row_button "W1Zip" "More options" && { sleep 2; dump; tap_node "Edit source" >/dev/null && { sleep 2; shot_dialog d17-03-edit-after-repair >/dev/null 2>&1 || true; }; }
+  check "D17 ② 同步改了格式之后，「编辑订阅源」里选中的是新格式（ANIP 资源包）" python "$DIR/radios.py" "$OUT/_ui.xml" "$DENSITY" _checked "ANIP bundle"
+  as input keyevent KEYCODE_BACK; sleep 2
   save_logs d17-anip
   # ③ 认不出的 zip：不改，如实报「数据无效」
   w1_prefs d17c "http://127.0.0.1:$PORT/junk.zip" LEGACY_JSON
@@ -1232,8 +1237,13 @@ d22() {  # 文案与首页（批 W6 / W8）：首页计数、未改动应用的�
   check "D22 来源标签里没有枚举名（ADAPTIVE、PICP 这类）" not python "$DIR/uinode.py" text "$OUT/_ui.xml" 'Source: [A-Z]{2,}'
   leave_discard
   open_settings || { check "D22 打开设置页" false; return; }
-  # 「Notification Style」分区（Android 17 才有的那一项）在这台 Android 16 上不该出现：从页顶翻到底找一遍
-  check_eq "D22 这台设备（Android 16）的设置页翻到底都没有「Notification Style」分区" "$(settings_find 'Notification Style')" none
+  # Android 17 以下藏掉的只是「Notification area icons」这一行（hook 只在 17 上存在）；「Notification Style」分区标题
+  # 和下面的「强制单色」都还在（对抗自查 F-11：标题跟着藏掉的话那张卡就没有分组了）
+  scroll_to_node "Notification Style" || { check "D22 设置页上有「Notification Style」分区标题" false; return; }
+  dump
+  check "D22 设置页上有「Notification Style」分区标题" node_xy "Notification Style"
+  check "D22 这台设备（Android 16）上没有「Notification area icons」这一行" no_node "Notification area icons"
+  check "D22 「强制单色」的卡片还在分区标题之下" node_xy "Force monochrome (experimental)"
   open_settings || { check "D22 再次打开设置页" false; return; }
   scroll_to_node "Show fine-tune options" || { check "D22 设置页上有「Show fine-tune options」" false; return; }
   check "D22 「Show fine-tune options」的说明是一句完整的话" grep_has "$(ui_text 'Off = every app is processed.*')" "advanced sliders"
