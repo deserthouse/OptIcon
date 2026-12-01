@@ -52,4 +52,19 @@ class RuleSyncFollowUpTest {
         assertFalse(RuleSyncFollowUp.shouldIngestLegacyRules(SourceFormat.PICP_ZIPBALL))
         assertFalse(RuleSyncFollowUp.shouldIngestLegacyRules(SourceFormat.UNSPECIFIED))
     }
+
+    @Test
+    fun `follow-up goes by the format the sync actually used`() {
+        // 盲审 W-1（2026-12-01）：源登记成「旧版 JSON」、内容其实是 ANIP 资源包——同步中途改了登记并按 ANIP 做完。
+        // 发起前算的是 LEGACY_JSON；收尾要还按它算，盘上残留的旧版规则文件就把刚同步好的规则库覆盖回去了
+        val follow = RuleSyncFollowUp.followUpFormat(SourceFormat.LEGACY_JSON, SourceFormat.ANIP_BUNDLE)
+        assertEquals(SourceFormat.ANIP_BUNDLE, follow)
+        assertFalse(RuleSyncFollowUp.shouldIngestLegacyRules(follow))
+    }
+
+    @Test
+    fun `follow-up falls back to the format computed before the sync when the sync reports none`() {
+        assertEquals(SourceFormat.LEGACY_JSON, RuleSyncFollowUp.followUpFormat(SourceFormat.LEGACY_JSON, null))
+        assertEquals(SourceFormat.ANIP_BUNDLE, RuleSyncFollowUp.followUpFormat(SourceFormat.ANIP_BUNDLE, null))
+    }
 }

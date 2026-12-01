@@ -63,7 +63,6 @@
     <string name="dynamic_color_desc">Follow the wallpaper palette (Material You); off uses the brand theme</string>
     <string name="language_desc">Display language for the app itself (Android 13+)</string>
     <string name="language_system">Follow system</string>
-<string name="predictive_back">Predictive Back Gesture</string>
     <string name="about_section">About</string>
     <string name="repo_link_label">Project home</string>
     <string name="about_description">LSPosed API 102 · Android 12+ notification icon optimizer</string>
@@ -121,7 +120,7 @@
     <string name="icon_pack_search_hint">Search icons or app name</string>
     <string name="select_icon_pack_hint">Select an icon pack</string>
     <string name="select_icon_pack">Select icon pack</string>
-    <string name="icons_available"> icons available</string>
+    <string name="pack_icons_count">%1$s icons · %2$d mappings</string>
     <string name="strategy_asset_b_label">Adaptive icon layer extraction</string>
     <string name="strategy_asset_b_foreground">Foreground (Logo)</string>
     <string name="strategy_asset_b_background">Background (Color)</string>
@@ -143,7 +142,7 @@
     <string name="app_load_failed">Couldn\'t load this app</string>
     <string name="sync_picp_retrying">Retrying download…</string>
     <string name="sync_picp_extracting">Extracting icons…</string>
-    <string name="sync_picp_extracted">Synced %1$d icon packs</string>
+    <string name="sync_picp_extracted">Extracted %1$d icons</string>
     <string name="picp_fail_download">Failed to download PICP zipball</string>
     <!-- 修复批 X-22：进程级同步互斥，第二次发起得到的口径 -->
     <string name="sync_busy">A sync is already in progress — wait for it to finish</string>
@@ -157,7 +156,7 @@
     <string name="picp_fail_cancelled">PICP sync cancelled — previous library kept</string>
     <string name="picp_fail_too_large">Source download exceeds the size limit — previous library kept</string>
     <string name="preview_source_tag">Source: %1$s</string>
-    <string name="preview_missing_hint">Open the switch and select a source to see a preview</string>
+    <string name="preview_missing_hint">Select a source to see a preview</string>
     <string name="preview_rejected_hint">Can\'t render this asset — try a different source</string>
     <string name="locale_apply_failed">Couldn\'t apply the language</string>
     <string name="no_icons_in_pack">No usable icons in this pack</string>
@@ -187,7 +186,7 @@
 
     <string name="algo_auto_alpha_note">This image defines itself by transparency — the glyph is whitened along its alpha outline automatically; no purity threshold needed.</string>
     <string name="show_tuning_title">Show fine-tune options</string>
-    <string name="show_tuning_desc">Off = all strategies run fully automatic; on = expert sliders appear in strategy cards</string>
+    <string name="show_tuning_desc">Off = every app is processed with default values; on = advanced sliders (scale, algorithm parameters) appear on each app&#8217;s detail page</string>
     <string name="save_blocked_guard">Couldn\'t extract a compliant glyph from this source — try a different image (e.g. an icon on a solid background).</string>
     <string name="save_failed">Save failed — try again. If it keeps failing, check storage permissions.</string>
     <string name="save_partial_newer_draft">Previous version saved — you still have newer unsaved changes.</string>
@@ -219,8 +218,7 @@
     <string name="ania_section_title">Notification Icon Sources</string>
     <string name="picp_section_title">App Icon Sources</string>
     <string name="source_ania_raw">Android Notification Icon Project (ANIP, formerly AndroidNotifyIconAdapt)</string>
-    <string name="source_ania_raw_desc">Standardized monochrome notification icon resources maintained by the BetterAndroid community (lead: fankes).
-https://github.com/BetterAndroid/android-notification-icon-project</string>
+    <string name="source_ania_raw_desc">Standardized monochrome notification icon resources maintained by the BetterAndroid community (lead: fankes).\nhttps://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="source_picp_github">Perfect Icons Completion Project (PICP)</string>
     <string name="source_picp_github_desc">Perfect icon completion project maintained by pzcn and the community.\nhttps://github.com/pzcn/Perfect-Icons-Completion-Project</string>
     <string name="add_source_title">Add Source</string>
@@ -231,6 +229,9 @@ https://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="source_url_label">URL</string>
     <string name="source_description_label">Description</string>
     <string name="source_url_placeholder">https://example.com/</string>
+    <string name="source_url_error_whitespace">The address cannot contain spaces</string>
+    <string name="source_url_error_not_https">The address must start with https://</string>
+    <string name="source_url_error_no_host">The address is missing a host name after https://</string>
     <string name="add_btn">Add</string>
     <string name="cancel_btn">Cancel</string>
     <string name="save_btn">Save</string>
@@ -244,6 +245,16 @@ https://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="cd_sync">Sync subscription source</string>
     <string name="cd_edit_source">Edit source</string>
     <string name="cd_more_options">More options</string>
+    <string name="source_project_page">Project page</string>
+    <string name="material_cat_communication">Communication</string>
+    <string name="material_cat_social">Social</string>
+    <string name="material_cat_tools">Tools</string>
+    <string name="material_cat_gaming">Gaming</string>
+    <string name="material_cat_media">Media</string>
+    <string name="material_cat_system">System</string>
+    <string name="material_cat_shopping">Shopping</string>
+    <string name="material_cat_travel">Travel</string>
+    <string name="material_cat_other">Other</string>
     <string name="cd_delete_source">Delete source</string>
     <string name="cd_open_link">Open source link</string>
     <!-- batch SYNC V3: source payload format (mandatory explicit choice on add) -->
@@ -279,10 +290,6 @@ https://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="hero_checking_subtitle">Talking to the hook, one moment…</string>
     <string name="root_status_checking">Checking su access…</string>
     <string name="about_slogan">— Make every notification icon native.</string>
-    <string name="predictive_back_desc">Native back-swipe preview, always on (system effect on Android 13+) — why would you turn it off?</string>
-    <string name="predictive_back_dialog_title">Predictive back gestures</string>
-    <string name="predictive_back_dialog_text">The preview is rendered by the system itself on Android 13+ — there is no switch to expose, and forcing it off would mean modifying system behavior this module stays away from.</string>
-    <string name="predictive_back_desc_legacy">Regrettably, gesture preview is not supported on this Android version (requires Android 13+).</string>
     <string name="empty_no_apps_title">No apps found</string>
     <string name="empty_visibility_title">App list is blocked</string>
     <string name="empty_visibility_body">The system only exposed a handful of apps. In system settings, allow OptIcon to "get the app list" (MIUI/HyperOS: App info → Permissions → Get app list), then refresh.</string>
@@ -315,6 +322,7 @@ https://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="sync_no_source">No source selected</string>
     <string name="sync_invalid_data">Invalid data from source</string>
     <string name="sync_storage_full">Not enough storage space — free some space and sync again</string>
+    <string name="sync_source_is_picp">This source is actually a PICP archive. Its format has been fixed — sync it under App Icon Sources</string>
     <string name="sync_download_failed">Download failed — check network or switch source</string>
     <string name="sync_anip_done">ANIP synced %1$d rule icons</string>
     <string name="sync_anip_uptodate">Already up to date (%1$d icons)</string>
@@ -323,8 +331,7 @@ https://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="sync_anip_done_incomplete">Rule library synced, but publishing to the notification bar did not finish — sync again</string>
     <string name="sync_picp_streaming">Downloading PICP (streaming)…</string>
     <string name="sync_picp_bytes">Downloading %1$s</string>
-    <string name="sync_picp_icons">Downloading icons %1$d/%2$d</string>
-    <string name="sync_picp_done">Synced %1$d packages, %2$d icons cached</string>
+    <string name="sync_picp_done">Icon library synced: %1$d icons, %2$d of your apps covered</string>
     <string name="sync_failed">Sync failed</string>
     <string name="sync_write_failed">Couldn\'t write the setting — storage unavailable</string>
     <string name="force_mono_unknown">State unknown — tap the switch to rewrite</string>
@@ -336,14 +343,13 @@ https://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="pill_picp">Perfect</string>
     <string name="pill_adaptive">Adaptive</string>
     <string name="pill_noncompliant">Not compliant</string>
-    <string name="enabled_label">Enabled</string>
     <string name="unsaved_title">Unsaved changes</string>
     <string name="unsaved_body">You changed this app icon settings but have not saved. Save before leaving?</string>
     <string name="unsaved_save">Save &amp; leave</string>
     <string name="unsaved_discard">Discard</string>
 
     <!-- UI redesign v0.5.0 — hero status card -->
-    <string name="hero_active_subtitle">Module connected · %1$d apps configured</string>
+    <string name="hero_active_subtitle">Module connected · Apps configured: %1$d</string>
     <string name="hero_active_generic">Module connected</string>
     <string name="hero_inactive_subtitle">Tap to check LSPosed status in Settings</string>
     <string name="hero_status_cd">Module runtime status, tap for settings</string>

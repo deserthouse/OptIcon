@@ -100,7 +100,7 @@ object AnipSync {
     fun archiveUrlFor(sourceUrl: String): String = if (sourceUrl == BASE) ZIP_URL else sourceUrl
 
     /** 走网络的取字节实现。本地写不进去时抛 [StorageWriteException]（接口的布尔返回值说不出这一种失败）。 */
-    private object NetworkAccess : AnipReleaseChannel.Access {
+    internal object NetworkAccess : AnipReleaseChannel.Access {   // SubscriptionManager 包一层识别内容时要拿到它
         override fun fetchSmall(url: String, maxBytes: Long): ByteArray? =
             NetworkExecutor.fetchBytesBounded(url, maxBytes)
 

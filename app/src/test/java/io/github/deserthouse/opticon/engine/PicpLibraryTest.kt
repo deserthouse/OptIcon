@@ -122,6 +122,75 @@ class PicpLibraryTest {
     }
 
     @Test
+    fun `an empty legacy root index does not hide the icons on disk`() {
+        // 2026-12-01 设备实证：根部的索引是 0 字节、图标目录里有 1964 张图（0.19.6-beta 把索引搬到根部时留下的）。
+        // 空索引不是「库里一个包都没有」的证据——图标目录里有什么，库就有什么
+        write(icons, mapOf("a.png" to "x", "c.png" to "x"))
+        File(cache, PicpLibrary.LEGACY_ROOT_INDEX).writeText("")
+
+        val loaded = PicpLibrary.readPackages(cache, clearStaging = true)
+
+        assertEquals(PicpLibrary.IndexSource.DIRECTORY_LISTING, loaded.source)
+        assertEquals(setOf("a", "c"), loaded.packages)
+    }
+
+    @Test
+    fun `an empty legacy root index with no icons stays an empty legacy library`() {
+        write(icons, emptyMap())
+        File(cache, PicpLibrary.LEGACY_ROOT_INDEX).writeText("  \n")
+
+        val loaded = PicpLibrary.readPackages(cache, clearStaging = true)
+
+        assertEquals(PicpLibrary.IndexSource.LEGACY_ROOT, loaded.source)
+        assertTrue(loaded.packages.isEmpty())
+    }
+
+    @Test
+    fun `empty icon files do not count as library contents`() {
+        // 写到一半失败留下的 0 字节文件（2026-12-01 设备实证：1964 个空 PNG）——库是空的，不是「有图标但画不出来」
+        write(icons, mapOf("a.png" to "x", "c.png" to ""))
+
+        val loaded = PicpLibrary.readPackages(cache, clearStaging = true)
+
+        assertEquals(PicpLibrary.IndexSource.DIRECTORY_LISTING, loaded.source)
+        assertEquals(setOf("a"), loaded.packages)
+    }
+
+    @Test
+    fun `an empty inner index does not hide the icons on disk`() {
+        // 对抗自查 F-5：目录内的索引是 0 字节（有效库里它不会是空的），图标却都在
+        write(icons, mapOf("a.png" to "x", "b.png" to "x", "index.txt" to ""))
+
+        val loaded = PicpLibrary.readPackages(cache, clearStaging = true)
+
+        assertEquals(PicpLibrary.IndexSource.DIRECTORY_LISTING, loaded.source)
+        assertEquals(setOf("a", "b"), loaded.packages)
+    }
+
+    @Test
+    fun `a legacy index without an icon directory is not a library`() {
+        // 对抗自查 F-5：只有根部的旧索引、没有 icons/ 目录——取图的地方就是图标目录，显示「有图标」只会进详情页加载失败
+        File(cache, PicpLibrary.LEGACY_ROOT_INDEX).writeText("a\nb")
+
+        val loaded = PicpLibrary.readPackages(cache, clearStaging = true)
+
+        assertEquals(PicpLibrary.IndexSource.NONE, loaded.source)
+        assertTrue(loaded.packages.isEmpty())
+    }
+
+    @Test
+    fun `a legacy index only counts packages whose icon file is usable`() {
+        // 对抗自查 F-5：旧索引说三个包，盘上一个有图、一个 0 字节、一个没有文件
+        write(icons, mapOf("a.png" to "x", "hollow.png" to ""))
+        File(cache, PicpLibrary.LEGACY_ROOT_INDEX).writeText("a\nhollow\nghost")
+
+        val loaded = PicpLibrary.readPackages(cache, clearStaging = true)
+
+        assertEquals(PicpLibrary.IndexSource.LEGACY_ROOT, loaded.source)
+        assertEquals(setOf("a"), loaded.packages)
+    }
+
+    @Test
     fun `missing index falls back to the directory listing`() {
         write(icons, mapOf("a.png" to "x", "c.png" to "x"))
 

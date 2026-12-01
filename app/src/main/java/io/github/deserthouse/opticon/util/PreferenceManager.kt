@@ -34,7 +34,6 @@ object PreferenceManager {
     private const val KEY_GLOBAL_VERBOSE_LOG = "global_verbose_log"
     private const val KEY_AUTO_LIB_UPDATE = "auto_lib_update"
     private const val KEY_PICP_SIZE_CONFIRMED = "picp_size_confirmed"
-    private const val KEY_GLOBAL_PREDICTIVE_BACK = "global_predictive_back"
     private const val KEY_GLOBAL_DYNAMIC_COLOR = "global_dynamic_color"
     private const val KEY_GLOBAL_SHOW_TUNING = "global_show_tuning"
     private const val KEY_EMOJI_UNLOCKED = "emoji_unlocked"
@@ -179,6 +178,17 @@ object PreferenceManager {
         out
     } catch (_: Exception) {
         emptySet()
+    }
+
+    /** 批 W3：全部「已启用自定义图标」的包名（遍历已提交配置时用）。按字典序，结果稳定。 */
+    fun enabledPackages(): List<String> = try {
+        val out = ArrayList<String>()
+        prefs?.all?.forEach { (k, v) ->
+            if (k.startsWith(KEY_METHOD_ENABLED_PREFIX) && v == true) out.add(k.removePrefix(KEY_METHOD_ENABLED_PREFIX))
+        }
+        out.sorted()
+    } catch (_: Exception) {
+        emptyList()
     }
 
     // 键名访问器：批量写入与逐键方法必须保持同一拼写
@@ -387,13 +397,6 @@ object PreferenceManager {
         prefs?.edit { putBoolean(KEY_GLOBAL_SHOW_TUNING, visible) }
     }
 
-    fun isPredictiveBackEnabled(): Boolean =
-        prefs?.getBoolean(KEY_GLOBAL_PREDICTIVE_BACK, true) ?: true
-
-    fun setPredictiveBackEnabled(enabled: Boolean) {
-        prefs?.edit { putBoolean(KEY_GLOBAL_PREDICTIVE_BACK, enabled) }
-    }
-
     // ━━━ 彩蛋 ━━━
 
     fun isEmojiUnlocked(): Boolean =
@@ -528,10 +531,11 @@ object PreferenceManager {
     fun setActiveAniaSourceId(id: String) { prefs?.edit { putString(KEY_ACTIVE_ANIA_SOURCE, id) } }
     fun setActivePicpSourceId(id: String) { prefs?.edit { putString(KEY_ACTIVE_PICP_SOURCE, id) } }
 
-    fun getSourceUrl(id: String): String? {
-        return (BUILTIN_ANIA_SOURCES + BUILTIN_PICP_SOURCES + getCustomSources())
-            .find { it.id == id }?.url
-    }
+    fun getSourceUrl(id: String): String? = findSource(id)?.url
+
+    /** 批 W1：按 id 找源（内置或自定义）。同步入口修复格式时要读它的名字、地址、描述。 */
+    fun findSource(id: String): SubscriptionSource? =
+        (BUILTIN_ANIA_SOURCES + BUILTIN_PICP_SOURCES + getCustomSources()).find { it.id == id }
 
     // ━━━ 自定义源 ━━━
 

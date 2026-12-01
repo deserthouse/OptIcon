@@ -93,21 +93,37 @@ object ComplianceDetector {
     /**
      * #14 原始通知图标抓取：passively archive the app's own smallIcon PNG so
      * the App can offer "use the app's original notification icon" as a
-     * source. Write-on-change (size differs) to bound disk IO for frequent
-     * notifiers. Never throws into the caller's notification path.
+     * source. Write-on-change to bound disk IO for frequent notifiers: the
+     * per-package fingerprint (width/height + sampled pixels) spares the PNG
+     * compress when the same bitmap recurs and the file is still there; the
+     * byte-length comparison stays as the cross-boot guard. Never throws
+     * into the caller's notification path.
      */
+    private val archivedFingerprint = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     private fun archiveOriginal(sharedBase: File, icon: android.graphics.drawable.Icon, pkg: String) {
         try {
             if (icon.type != 1) return
             val bmp = extractBitmap(icon) ?: return
+            if (bmp.width <= 0 || bmp.height <= 0) return
+            val fingerprint = OriginalFingerprint.of(bmp.width, bmp.height, bmp::getPixel)
+            val dir = File(sharedBase, "originals")
+            val f = File(dir, "$pkg.png")
+            // 同一张图、文件还在：不压 PNG（批 W U17——此前缓存命中时也每次都压）
+            if (!OriginalFingerprint.shouldArchive(archivedFingerprint[pkg], fingerprint, f.exists())) return
             val out = java.io.ByteArrayOutputStream()
             if (!bmp.compress(Bitmap.CompressFormat.PNG, 100, out)) return
             val bytes = out.toByteArray()
-            val dir = File(sharedBase, "originals")
-            val f = File(dir, "$pkg.png")
-            if (f.exists() && f.length() == bytes.size.toLong()) return
+            if (f.exists() && f.length() == bytes.size.toLong()) {
+                // 已经是这一张（长度相同）：记下指纹，同一张图下次不再压 PNG
+                archivedFingerprint[pkg] = fingerprint
+                return
+            }
             dir.mkdirs()
             f.writeBytes(bytes)
+            // 写成功之后才记指纹（盲审 W-2）：写失败（磁盘满、权限被收回）时下一次还会再试，
+            // 否则同一张图在这个进程里永远不再归档，应用换了图标之后归档停在旧图上
+            archivedFingerprint[pkg] = fingerprint
         } catch (_: Exception) {
         }
     }

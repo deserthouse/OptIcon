@@ -8,6 +8,7 @@
   /truncated-mid.zip 同一份归档，从数据中间截断
   /slow.zip         合法 PICP 归档，但发送得很慢（每 200ms 一小块）——测同步中途取消
   /good.zip         合法的小 PICP 归档（几个包），正常速度
+  /junk.zip         合法 ZIP，但认不出是什么：没有 PICP 的图标路径，也没有 ANIP 的清单（d17）
   /anip-release.json       规则库官方发布通道的清单（批 UP），指向下面那个包；标签固定 aaaaaaa
   /anip-bundle-aaaaaaa.zip 上游 2026-11-26 那份官方资源包原样（tests/upstream-2026-11-27/bundle/，不入库）
   /anip-extra.zip          同一份包再加两个清单条目：一个彩色 SVG（红色实心圆）和一个别名——自定义规则源用
@@ -75,6 +76,13 @@ def build_picp(path, pkgs):
         with io.open(path, "wb") as f:
             f.write(data)
     return data
+
+
+def build_junk(path):
+    """认不出的 zip：只有说明文件和一个 jar，两种资源包的目录特征都没有（d17 第三段）。"""
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("readme.txt", "nothing recognizable here\n")
+        z.writestr("lib/x.jar", b"PK\x03\x04not really a jar" + b"\x00" * 64)
 
 
 def read_real_bundle():
@@ -166,6 +174,7 @@ def make_payloads():
         f.write(b"<html><body>Service Unavailable</body></html>")
     build_picp(os.path.join(PAYLOADS, "nomatch.zip"), [])
     full = build_picp(os.path.join(PAYLOADS, "good.zip"), ["com.a", "com.b", "com.c"])
+    build_junk(os.path.join(PAYLOADS, "junk.zip"))
     with io.open(os.path.join(PAYLOADS, "truncated.zip"), "wb") as f:
         f.write(cut_at_entry_boundary(full))
     with io.open(os.path.join(PAYLOADS, "truncated-mid.zip"), "wb") as f:

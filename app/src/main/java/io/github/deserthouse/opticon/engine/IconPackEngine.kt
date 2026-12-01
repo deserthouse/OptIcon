@@ -41,20 +41,45 @@ object IconPackEngine {
     )
 
     /**
+     * 图标包里的一个图标：drawable 名 + 引用它的全部 component（批 W4）。
+     * 浏览网格一格一个图标；选择结果不变（仍是包名 + drawable 名）。
+     */
+    data class PackIcon(
+        val drawableName: String,
+        val components: List<PackIconEntry>
+    )
+
+    /**
+     * 把 appfilter 的条目按图标聚合（批 W4）：同一个 drawable 被多个 component 引用时合成一格，
+     * component 全部保留（顺序 = 首次出现的顺序）；完全重复的条目只算一次。图标之间按首次出现的顺序。
+     * 此前浏览网格每个 <item> 一格，同一个图标被多个应用引用时就出现多份，只能按单条 component 找。
+     */
+    internal fun aggregatePackIcons(entries: List<PackIconEntry>): List<PackIcon> {
+        val byDrawable = LinkedHashMap<String, MutableList<PackIconEntry>>()
+        for (e in entries) {
+            val list = byDrawable.getOrPut(e.drawableName) { mutableListOf() }
+            if (list.none { it.componentRaw == e.componentRaw }) list.add(e)
+        }
+        return byDrawable.map { (drawable, components) -> PackIcon(drawable, components) }
+    }
+
+    /**
      * Launcher-style picker ordering (cf. Nova/Lawnchair): icons the pack already
      * maps to this app's component float to the top, then entries whose drawable
      * name hints at the app (label or package segment), then everything else
      * alphabetically. With a [query], entries are first tiered: exact match >
-     * prefix > substring > subsequence fuzzy (min 3 chars). A query naming the
+     * prefix > substring > subsequence fuzzy (min 3 chars). The query is matched
+     * against the drawable name and every component that references it (批 W4：
+     * an alias component finds the shared icon). A query naming the
      * app itself (label or package) is treated as "icons for this app": instead
      * of discarding everything, its hint-matched icons survive the filter.
      */
     internal fun sortPackIcons(
-        icons: List<PackIconEntry>,
+        icons: List<PackIcon>,
         targetPkg: String,
         appLabel: String,
         query: String
-    ): List<PackIconEntry> {
+    ): List<PackIcon> {
         val q = query.trim().lowercase()
         val pkgSeg = targetPkg.substringAfterLast('.').lowercase()
         val label = appLabel.lowercase().replace(" ", "")
@@ -72,11 +97,11 @@ object IconPackEngine {
         }
         val filtered = if (q.isEmpty()) icons.map { it to 0 } else icons.mapNotNull { e ->
             val d = e.drawableName.lowercase()
-            val c = e.componentRaw.lowercase()
+            val comps = e.components.map { it.componentRaw.lowercase() }
             val tier = when {
-                d == q || c == q -> 0
-                d.startsWith(q) || c.startsWith(q) -> 1
-                d.contains(q) || c.contains(q) -> 2
+                d == q || comps.any { it == q } -> 0
+                d.startsWith(q) || comps.any { it.startsWith(q) } -> 1
+                d.contains(q) || comps.any { it.contains(q) } -> 2
                 targetsApp && (d.contains(pkgHint) || d.contains(labelHint)) -> 2
                 q.length >= 3 && subseq(d) -> 3
                 else -> return@mapNotNull null
@@ -86,7 +111,7 @@ object IconPackEngine {
         return filtered.sortedWith(
             compareBy(
                 { it.second },
-                { if (it.first.componentPackage == targetPkg) 0 else 1 },
+                { if (it.first.components.any { c -> c.componentPackage == targetPkg }) 0 else 1 },
                 { e ->
                     val d = e.first.drawableName.lowercase()
                     if ((pkgHint.isNotEmpty() && d.contains(pkgHint)) || (labelHint.isNotEmpty() && d.contains(labelHint))) 0 else 1
@@ -122,15 +147,15 @@ object IconPackEngine {
     }
 
     /**
-     * 列出指定图标包中的全部图标条目（来自 appfilter.xml 的 <item> 节点），
-     * 供 UI 呈现手动选择/浏览图标资产。
+     * 列出指定图标包里的全部图标（来自 appfilter.xml 的 <item> 节点，按 drawable 聚合——
+     * 一个图标一格，引用它的 component 全部保留），供 UI 呈现手动选择/浏览图标资产。
      */
-    fun listAllIcons(context: Context, iconPackPkg: String): List<PackIconEntry> {
+    fun listAllIcons(context: Context, iconPackPkg: String): List<PackIcon> {
         val result = mutableListOf<PackIconEntry>()
         try {
             val packRes = context.packageManager.getResourcesForApplication(iconPackPkg)
             val xmlId = packRes.getIdentifier("appfilter", "xml", iconPackPkg)
-            if (xmlId == 0) return result
+            if (xmlId == 0) return emptyList()
 
             val xml = packRes.getXml(xmlId)
             var event = xml.next()
@@ -153,9 +178,9 @@ object IconPackEngine {
             TraceLogger.w(TAG, "listAllIcons failed: ${e.message}")
         }
         // Real packs (e.g. Pure) ship duplicate <item> lines (same component+drawable
-        // repeated); the browse grid keys on this pair, so duplicates crash Compose
-        // with "Key was already used".
-        return result.distinctBy { it.componentRaw to it.drawableName }
+        // repeated); the browse grid keys on the drawable, so an icon listed twice
+        // would crash Compose with "Key was already used". Aggregation also dedupes.
+        return aggregatePackIcons(result)
     }
 
     /**

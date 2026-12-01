@@ -217,7 +217,9 @@ private fun AdaptiveStatusStrip(entry: AppUiEntry) {
         // only show what's true. Inactive "adaptive/ANIA/PICP" pills removed.
         if (entry.aniaAdapted) StatusPill(text = stringResource(io.github.deserthouse.opticon.R.string.pill_ania), active = true)
         if (entry.picpAdapted) StatusPill(text = stringResource(io.github.deserthouse.opticon.R.string.pill_picp), active = true)
-        if (entry.hasAdaptiveIcon) StatusPill(text = stringResource(io.github.deserthouse.opticon.R.string.pill_adaptive), active = true)
+        // 批 W8（2026-11-30 审查）：有自适应图标的应用占绝大多数，未修改的卡片上每张都带一个加粗高亮的
+        // 「自适应」是重复的普通状态——改成灰色普通字；警示与「ANIP 适配 / PICP 重绘」才用强调。
+        if (entry.hasAdaptiveIcon) StatusPill(text = stringResource(io.github.deserthouse.opticon.R.string.pill_adaptive), active = false, dim = true)
         // Q7b：硬编码英文 "System" 徽标死分支已删——列表扫描 includeSystemApps=false，
         // isSystemApp 恒 false；若未来收录系统应用须先抽 stringResource。
     }

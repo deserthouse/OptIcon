@@ -1,5 +1,6 @@
 package io.github.deserthouse.opticon.engine.publish
 
+import io.github.deserthouse.opticon.engine.BakeRecipe
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
@@ -162,7 +163,8 @@ class PublishCore(
             try {
                 File(opsDir, "${op.opId}.json").delete()
                 if (metaDetail != null) {
-                    File(bakedDir, "${op.pkg}.meta").writeText(metaDetail)
+                    // 批 W3：meta 记成 JSON，带上烘焙配方版本（升级后据此判断哪些图标要重做）
+                    File(bakedDir, "${op.pkg}.meta").writeText(BakeRecipe.metaText(metaDetail))
                 }
                 op.backupPath?.let { File(it).delete() }
                 op.sharedBackupPath?.let { File(it).delete() }
@@ -230,6 +232,20 @@ class PublishCore(
         }
     }
 
+    // ━━ 发布，没送成就回滚 ━━
+
+    /**
+     * 发布；没送出去就补偿回滚——补偿成功即清账（残留的记录会在重启时回滚掉用户后来的保存，K1），
+     * 补偿也失败就把记录留给启动恢复。返回 true = 已送出，调用方随后 complete（带 meta）；
+     * 返回 false = 没送出去（账已清，或者留给了恢复）——补偿成功也不算发布成功。
+     * 升级后的重做走这一条；保存路径里补偿成功后还要回写配置，仍自己调 compensate。
+     */
+    fun publishRollingBack(op: PendingOp): Boolean = synchronized(lock) {
+        if (publish(op)) return true
+        if (compensate(op)) complete(op)
+        return false
+    }
+
     // ━━ 补偿（审查不变量②③） ━━
 
     /**
@@ -250,6 +266,10 @@ class PublishCore(
                 // 交付位未被本事务改动（仍等于快照）→ 已是一致态，免重发
                 val current = store.readDelivered(op.pkg)
                 if (current != null && current.contentEquals(bytes)) {
+                    // 交付位没被本事务动过（发布在送到之前就失败了）：共享位免重发，但私有那一份在 prepare 时
+                    // 已经换成新图——也要写回旧图，否则私有 / 共享两份不一致，complete 再把备份删掉就对不回来了
+                    // （对抗自查 F-7，2026-12-01）
+                    File(op.newPath).writeBytes(bytes)
                     log.i("compensate: shared artifact already consistent for ${op.pkg}")
                     return true
                 }

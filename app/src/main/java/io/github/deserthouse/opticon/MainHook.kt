@@ -28,9 +28,9 @@ class MainHook : XposedModule() {
         try {
             NotificationHook.install(this, param.defaultClassLoader)
             TraceLogger.i(TAG, "Notification hooks installed successfully")
-            // Off the SystemUI startup path: this is a synchronous binder call
-            // that may cold-start the module process — never block SystemUI boot
-            Thread({ writeHookInstalledFlag(true) }, "OptIconFlagWriter").start()
+            // 「hook 已装入」的旗标只由 NotificationHook 的心跳上报（用 SystemUI 真身的
+            // Application 上下文）；这里原先另起线程经 ActivityThread.getSystemUiContext()
+            // 再写一遍，两条路重复，已删（批 W U21）。
         } catch (e: Throwable) {
             TraceLogger.e(TAG, "Failed to install notification hooks", e)
         }
@@ -48,27 +48,5 @@ class MainHook : XposedModule() {
 
     override fun onHotReloaded(param: XposedModuleInterface.HotReloadedParam) {
         TraceLogger.i(TAG, "Hot reload completed")
-    }
-
-    // Xposed 模块在 SystemUI 进程内以目标 classloader 反射访问系统内部 API——
-    // lint 的 SoonBlockedPrivateApi 按"普通应用 targetSdk 37"假设判定必崩，
-    // 不适用于 hook 运行环境（10-15 审查 OI 批确认保留 + 定向豁免）。
-    @Suppress("SoonBlockedPrivateApi")
-    private fun writeHookInstalledFlag(value: Boolean) {
-        try {
-            val atClass = Class.forName("android.app.ActivityThread")
-            val currentAT = atClass.getDeclaredMethod("currentActivityThread").invoke(null)
-            val getSysUiCtx = atClass.getDeclaredMethod("getSystemUiContext")
-            val ctx = getSysUiCtx.invoke(currentAT) as? android.content.Context ?: return
-            val uri = android.net.Uri.parse("content://io.github.deserthouse.opticon.icons/__flag__")
-            val bundle = android.os.Bundle().apply {
-                putBoolean("hook_installed", value)
-                putInt("hook_pid", android.os.Process.myPid())
-            }
-            ctx.contentResolver.call(uri, "set_flag", null, bundle)
-            TraceLogger.i(TAG, "Hook installed flag + PID written")
-        } catch (e: Throwable) {
-            TraceLogger.w(TAG, "Failed to set hook installed flag: ${e.message}")
-        }
     }
 }

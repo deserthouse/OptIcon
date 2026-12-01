@@ -2,12 +2,13 @@
 # OptIcon 设备验证套件：一条命令跑完发版前应过的设备场景，输出逐项 PASS/FAIL 的报告。
 #
 # 用法（项目根目录；先启动 OptIcon_A16_root、装好被测的调试包；hook 不用管，开跑时会重新加载）：
-#   bash scripts/device/run_suite.sh                  # 全部场景（约 25 分钟，含一次重启）
+#   bash scripts/device/run_suite.sh                  # 全部场景（约 35 分钟，含一次重启）
 #   bash scripts/device/run_suite.sh --only d1,d4     # 只跑指定场景
 #   bash scripts/device/run_suite.sh --skip d6b       # 跳过指定场景（d6b 最慢；d5 / d6 / d9 / d10 / d13 / d14 需要外网，d15 还要下几百 MB）
 #
 # 前提：调试包（带测试接收器与明文流量声明）、root（su）、宿主机不忙（CPU 持续低于 60%，否则不跑）。
 # 三道闸：宿主机负载、设备状态（有窗口持有焦点、锁屏没有挂着）、场景完整（导航失败即停，不留凭空通过的检查）。
+# 批 W 的场景（d17~d24，2026-12-01）：格式修复 / 非方图 / 归一化与重做 / 图标包聚合 / Material 网格 / 文案 / 地址校验 / 源列表的行。
 # 细节见同目录 README.md。
 # 套件自带备份与还原（偏好文件、显示设置、通知权限、图标库；PIN 用完即清），还原失败会在报告里标出。
 # 视觉项（d8）只采集截图与几何数据并做基础断言；审美判读由具备视觉能力的模型或人来做。
@@ -400,7 +401,16 @@ d8() {  # 视觉项的采集与几何断言（2.0 倍字体、贴底软键盘、
   note "D8 添加对话框：键盘弹出时的键盘上沿" "${top:-（没有贴底键盘）}"
   check "D8 添加对话框：键盘弹出时「取消」「添加」都在键盘上方" buttons_above_ime "${top:-0}"
   check "D8 2.0 倍字体下每个选项的标题都在自己那一行之内" python "$DIR/radios.py" "$OUT/_ui.xml" "$DENSITY" _titles_inside
-  as input swipe 540 1200 540 500 500; sleep 1.5; shot_dialog d8-02b-add-2x-scrolled || true   # 在键盘上方的可滚动区域里滚
+  # 在键盘上方的可滚动区域里滚，滚到底再断言。input swipe 的每个事件都等上一帧处理完才发下一个：模拟器一慢，
+  # 500ms 里只剩四五个移动事件，抬起前最后一段位移不计入滚动，一下能滚多少随快慢变（2026-12-02 实测 490~676px，
+  # 整跑 #7 就差这一下）。所以滑到「PICP zipball」进了界面树为止，最多四下；滑到底还看不见照样判失败。
+  local k seen=0
+  for k in 1 2 3 4; do
+    as input swipe 540 1200 540 500 500; sleep 1.5; dump
+    grep -q 'text="PICP zipball"' "$OUT/_ui.xml" && { seen=1; break; }
+  done
+  [ "$k" = 1 ] || note "D8 滚到底用的滑动次数" "$k 次${seen:+（见到底）}"
+  shot_dialog d8-02b-add-2x-scrolled || true
   check "D8 2.0 倍字体滚动后三个格式选项仍都可见" test "$(grep -o 'text="PICP zipball"\|text="Legacy JSON"\|text="ANIP bundle"' "$OUT/_ui.xml" | wc -l)" -eq 3
   check "D8 2.0 倍字体下滚动后的行高都不低于 48dp" python "$DIR/radios.py" "$OUT/_ui.xml" "$DENSITY" _min_48
   check "D8 2.0 倍字体下选项之间的空隙明显大于一项内部的空隙" python "$DIR/radios.py" "$OUT/_ui.xml" "$DENSITY" _grouped
@@ -558,14 +568,9 @@ d10b() {  # 彩色 SVG（本机测试源的自定义规则源）：渲染保留�
   anip_shade D10b vector "$RULES/com.local.vector.png" d10b-01 tint
   check_eq "D10b 全程没有重启系统界面" "$(as pidof com.android.systemui | tr -d '\r')" "$SYSUI_PID0"
   note "D10b 视觉判读（需要原生视觉模型）" "d10b-01-3-shade.png：红色圆形图标在通知栏里的观感；d10b-vector-rendered.png 是原图"
-  # 还原：回到内置源。多出来的两个包随这次同步被撤销
-  anip_prefs d10b-back
-  clear_logs
-  rule_sync || { check "D10b 还原：打开设置页并找到同步按钮" false; return; }
-  st=$(rule_wait)
-  note "D10b 还原后的状态行" "$st"
-  case "$st" in *"ANIP synced"*|*"up to date"*) check "D10b 还原到内置源（上游）" true;; *) check "D10b 还原到内置源（上游）" false; save_logs d10b-restore-failed; return;; esac
-  check "D10b 还原的收尾完成" wait_hook "rule sync follow-up" 150
+  # 还原：回到内置源。多出来的两个包随这次同步被撤销。上游网络偶发不稳，只对「下载失败」重试（同 d11 / d12 / d16 的收尾；
+  # 整跑 #1 里这一步发布清单超时、整库连接被切，没有重试就红了）
+  anip_restore "D10b"
   check "D10b 还原后两个测试包已撤销" not su_ "test -e $RULES/com.local.vector.png -o -e $RULES/com.local.alias.png"
   check "D10b 还原后两个测试包的镜像已删" not anip_mirrored com.local.vector com.local.alias
   save_logs d10b-restore
@@ -759,13 +764,13 @@ d15() {  # 内置应用图标源（完美图标补全计划）从同步入口做
   [ -n "${sx:-}" ] || { check "D15 进入应用图标源分区" false; return; }
   clear_logs
   as input tap "$sx" "$sy"
-  # 上限 30 分钟。成功的状态行是「Synced N packages, M icons cached」；进度文案里没有 Synced 这个词
-  local st; st=$(wait_status "$ty" "Synced |PICP sync failed|Failed to download PICP|Fetch failed|previous library kept|exceeds the size limit" 1800)
+  # 上限 30 分钟。成功的状态行是「Icon library synced: N icons, M of your apps covered」（批 W U15 换了说法）；进度文案里没有 synced 这个词
+  local st; st=$(wait_status "$ty" "Icon library synced|PICP sync failed|Failed to download PICP|Fetch failed|previous library kept|exceeds the size limit" 1800)
   note "D15 内置应用图标源同步的状态行" "$st"
   shot d15-01-after
   local pkgs icons
-  pkgs=$(printf '%s' "$st" | sed -n 's/.*Synced \([0-9][0-9]*\) packages,.*/\1/p')
-  icons=$(printf '%s' "$st" | sed -n 's/.*packages, \([0-9][0-9]*\) icons cached.*/\1/p')
+  pkgs=$(printf '%s' "$st" | sed -n 's/.*Icon library synced: \([0-9][0-9]*\) icons,.*/\1/p')
+  icons=$(printf '%s' "$st" | sed -n 's/.*icons, \([0-9][0-9]*\) of your apps covered.*/\1/p')
   if [ -z "$pkgs" ] || [ -z "$icons" ]; then
     check "D15 内置源真实同步成功（状态行带包数与图标数）" false
     save_logs d15-failed
@@ -774,7 +779,7 @@ d15() {  # 内置应用图标源（完美图标补全计划）从同步入口做
   check "D15 内置源真实同步成功（状态行带包数与图标数）" true
   check "D15 包数与图标数都不是 0" test "$pkgs" -gt 0 -a "$icons" -gt 0
   # 状态行说得对不对，以磁盘为准：索引随图标目录一起切换进来（icons/index.txt），包数应当与状态行一致。
-  # 「N icons cached」是已安装应用里在索引中有图标的个数，不是落盘的 PNG 数，所以不对 PNG 计数。
+  # 「M of your apps covered」是已安装应用里在索引中有图标的个数，不是落盘的 PNG 数，所以不对 PNG 计数。
   # 引擎在同步成功时不打日志（「PICP index source」只在读取路径、且索引不在规范位置时才打），所以不拿日志当证据；
   # PicpEngine 在同步路径上只打警告，一条都没有才算干净。
   check "D15 图标库索引随同步落盘（icons/index.txt）" su_ "test -s $P/files/picp/icons/index.txt"
@@ -827,11 +832,506 @@ d16() {  # 恶意输入的两条路径（盲审 BU-08 的设备验证；别名�
   SCENARIO_DONE=1
 }
 
+# ═══════════════ 批 W（2026-12-01）═══════════════
+# W_APP：图标是自适应图标的第三方应用（来源列表里才有「Adaptive layers」），基线偏好里没有配置它；
+# W_PACK：设备上装的图标包。换实例时按实际改（环境变量可覆盖）。
+W_APP_PKG="${W_APP_PKG:-me.app.xp.ad.hammer}"; W_APP="${W_APP:-AdHammer}"
+W_PACK_PKG="${W_PACK_PKG:-com.donnnno.arcticons.light}"; W_PACK="${W_PACK:-Arcticons Black}"
+W_BAKED=$P/files/baked; W_E2E=$P/files/e2e
+W_MANUAL=io.suite.manual; W_PICP=io.suite.picp   # 不存在的包：只为造出「按本地图重绘」「PICP」两种配置
+SDK_DIR=$(sed -n 's/^sdk.dir=//p' "$ROOT/local.properties" | tr -d '\r' | sed 's/\\:/:/')
+command -v cygpath >/dev/null 2>&1 && SDK_DIR="$(cygpath -u "$SDK_DIR")"
+AAPT2=$(ls "$SDK_DIR"/build-tools/*/aapt2.exe 2>/dev/null | sort -V | tail -1)
+
+ui_text() { python "$DIR/uinode.py" text "$OUT/_ui.xml" "$1" 2>/dev/null; }   # 最近一次界面树里第一段整体匹配正则的文字
+wait_text() {  # wait_text "正则" [超时秒] → 那段文字出现时输出它；超时非零
+  local left=$(( ${2:-20} )) t=""
+  while [ "$left" -gt 0 ]; do dump; t=$(ui_text "$1") && { echo "$t"; return 0; }; sleep 2; left=$((left-2)); done
+  return 1
+}
+open_detail() {  # open_detail 应用名：在首页上找到这个应用的卡片（最多往下翻 10 屏），点开它的详情页
+  app_launch || return 1
+  local k xy=""
+  for k in $(seq 1 10); do
+    dump
+    xy=$(node_xy "$1") && { as input tap $xy; sleep 2; break; }
+    as input swipe 540 1900 540 900 500; sleep 2
+  done
+  [ -n "$xy" ] || { log "首页上找不到「$1」"; return 1; }
+  wait_node "Enable custom notification icon" 0 15 >/dev/null || { log "「$1」的详情页没有出现；屏幕上：$(screen_texts)"; return 1; }
+}
+detail_switch() {  # detail_switch on|off：详情页顶上的开关，已经是要的状态就不动
+  dump
+  if [ "$1" = "on" ]; then node_xy "Current source" >/dev/null 2>&1 && return 0; else node_xy "Current source" >/dev/null 2>&1 || return 0; fi
+  tap_node "Enable custom notification icon"; sleep 2
+}
+leave_discard() {  # 详情页上有没保存的改动：返回 →「Discard」；没有改动就直接回首页
+  tap_node "Back"; sleep 2
+  dump; node_xy "Discard" >/dev/null 2>&1 && { tap_node "Discard"; sleep 2; }
+}
+settings_find() {  # settings_find 文字：设置页从顶部滚到底找这段文字。top = 一进来就能看到；none = 翻到底都没有
+  local k sig="" prev=""
+  for k in $(seq 0 12); do
+    dump
+    node_xy "$1" >/dev/null 2>&1 && { echo top; return 0; }
+    sig=$(md5sum "$OUT/_ui.xml" | cut -c1-32)
+    [ "$sig" != "$prev" ] || break        # 滑动之后页面没变：到底了
+    prev=$sig
+    as input swipe 540 2000 540 1100 500; sleep 1.5
+  done
+  echo none; return 1
+}
+bake_config() {  # bake_config 包名 输出名：调试接收器按偏好里的配置走产品的烘焙入口（与详情页保存同一条路），
+                 # 只写 files/e2e/<名>.png，不发布、不改偏好
+  clear_logs
+  as am broadcast -a "$PKG.E2E_BAKE_CONFIG" -n "$PKG/.util.E2ETestReceiver" --es pkg "$1" --es name "$2" >/dev/null
+  wait_hook "E2E CONFIG bake=ok" 60
+}
+push_e2e() {  # push_e2e 本地文件 设备上的文件名：放进应用的 files/e2e/，属主与安全标签照 files/ 抄
+  local ct; ct=$(label_of "$P/files")
+  push "$1" "/data/local/tmp/$2" && su_ "mkdir -p $W_E2E && cp /data/local/tmp/$2 $W_E2E/$2 && rm -f /data/local/tmp/$2 && chown -R \$(stat -c %u:%g $P/files) $W_E2E && chcon -R $ct $W_E2E"
+}
+clear_field() { as input keyevent KEYCODE_MOVE_END $(printf '67 %.0s' $(seq 1 48)); sleep 1; }   # 光标到末尾再退格 48 次
+scroll_to_node() {  # scroll_to_node 文字 [最多滑几次，默认 4]：当前页面（设置页、底部弹层都一样）往上滑，直到这段文字出现在屏幕上
+  local k="${2:-4}" i
+  dump; node_xy "$1" >/dev/null 2>&1 && return 0
+  for i in $(seq 1 "$k"); do
+    as input swipe 540 2000 540 1200 400; sleep 1.5
+    dump; node_xy "$1" >/dev/null 2>&1 && return 0
+  done
+  return 1
+}
+w_cleanup() {  # 批 W 场景的收尾：删掉场景造出来的烘焙产物、共享镜像、Material 资产与临时文件（偏好由各场景从备份重新注入）
+  local p
+  for p in "$W_APP_PKG" "$W_MANUAL" "$W_PICP"; do
+    as test -f "$SHARED/$p.opticon" && drop_mirror "$p"
+    su_ "rm -f $W_BAKED/$p.png $W_BAKED/$p.meta $HOOK_CACHE/$p.png"
+  done
+  su_ "rm -f $P/files/assets/material-Chat.png"
+  su_ "rm -rf $W_E2E /data/local/tmp/w-*.png"
+}
+w_base_ok() {  # 这些场景会删 W_APP 的烘焙产物与 Material 资产：先确认基线里本来就没有（有就不该动）
+  local bk; bk=$(tr -d '\r' < "$OUT/backup/optcon_prefs.xml")
+  not grep_has "$bk" "method_enabled_$W_APP_PKG" && not su_ "test -e $W_BAKED/$W_APP_PKG.png -o -e $W_BAKED/$W_APP_PKG.meta -o -e $P/files/assets/material-Chat.png"
+}
+w_picp_pkg() {  # 图标库里第一个「干净」的包名：图标文件非空、基线偏好里没有它的任何配置、也没有它的烘焙产物
+                # （d19 拿它当 PICP 配置的包）。这台实例基线里的库是空壳（1964 个 0 字节的 PNG）——整跑时 d15 先同步真实库
+  local p bk; bk=$(tr -d '\r' < "$OUT/backup/optcon_prefs.xml")
+  for p in $(su_ "ls $P/files/picp/icons" | tr -d '\r' | grep '\.png$' | head -60 | sed 's/\.png$//'); do
+    su_ "test -s $P/files/picp/icons/$p.png" || continue
+    grep_has "$bk" "_$p\"" && continue
+    su_ "test -e $W_BAKED/$p.png" && continue
+    echo "$p"; return 0
+  done
+  return 1
+}
+# 注意：mkprefs 的参数里带设备路径（key=/data/…）时前面要加 MSYS_NO_PATHCONV=1——Git Bash 会把 /data/… 改写成 Windows 路径
+w1_prefs() {  # w1_prefs 标签 地址 登记格式：一个自定义通知图标源，登记成给定的格式、选为当前源
+  python "$DIR/mkprefs.py" "$OUT/backup/optcon_prefs.xml" "$OUT/p-$1.xml" \
+    "custom_sub_sources=[{\"id\":\"custom_w1\",\"name\":\"W1Zip\",\"url\":\"$2\",\"description\":\"\",\"format\":\"$3\"}]" \
+    active_ania_source=custom_w1 active_picp_source- custom_sources_formats_migrated=1 auto_lib_update=false >/dev/null
+  prefs_inject "$OUT/p-$1.xml"
+}
+
+d17() {  # 按内容修复源的格式（批 W1）：登记的格式与下载到的内容不符时改登记，认不出不改。本机测试源，不需要外网
+  local st h0 p0 mark
+  local_net_on || { check "D17 本机源直连（adb 反向转发 + 去掉全局代理）" false; return; }
+  h0=$(rule_hash); p0=$(picp_hash)
+  # ① 登记成「旧版 JSON」、内容是 PICP 整库包 → 改成 PICP 整库包；整库不在这里下，提示去应用图标源里同步
+  w1_prefs d17a "http://127.0.0.1:$PORT/good.zip" LEGACY_JSON
+  mark=$(server_mark); clear_logs
+  rule_sync || { check "D17 打开设置页并找到通知图标源的同步按钮" false; return; }
+  st=$(rule_wait 120)
+  note "D17 ① 登记成旧版 JSON、内容是 PICP 整库包时的状态行" "$st"
+  shot d17-01-picp-repaired
+  check "D17 ① 状态行说明这个源其实是 PICP 整库包" grep_has "$st" "actually a PICP archive"
+  check "D17 ① 登记的格式改成了 PICP 整库包" grep_has "$(prefs_cat | prefs_get custom_sub_sources)" '"format":"PICP_ZIPBALL"'
+  check_eq "D17 ① 通知图标源的选中项不再指着它（回到内置源）" "$(prefs_cat | prefs_get active_ania_source)" ania_raw
+  check "D17 ① 日志记下了这次修复" hook_has "source format repaired: id=custom_w1 LEGACY_JSON -> PICP_ZIPBALL"
+  # 首页每张卡片都会打「PICP index source: …」（查有没有 PICP 图标），所以不拿图标库引擎的日志当证据，看请求与磁盘
+  check_eq "D17 ① 整库只取了一次（给内容识别用），没有在这里开始下载" "$(server_count "$mark" /good.zip)" 1
+  check_eq "D17 ① 图标库一个字节都没动" "$(picp_hash)" "$p0"
+  check_eq "D17 ① 规则库一个字节都没动" "$(rule_hash)" "$h0"
+  dump; check "D17 ① 它离开了通知图标源分区" not_placed notif "W1Zip"
+  save_logs d17-picp
+  goto_picp >/dev/null; dump; check "D17 ① 它出现在应用图标源分区" placed picp "W1Zip"
+  # ② 登记成「旧版 JSON」、内容是 ANIP 资源包 → 改成 ANIP 资源包，当次同步接着做完。
+  #    盘上先放一份旧版规则文件（用过 0.19.x 旧版源的用户都有）：同步收尾不能把它导进刚同步好的规则库
+  #   （盲审 W-1：收尾原先按发起前算的 LEGACY_JSON 走了「导入旧版规则」，把快照就地覆盖回去）
+  w1_prefs d17b "http://127.0.0.1:$PORT/anip-bundle-aaaaaaa.zip" LEGACY_JSON
+  printf '%s' '[{"packageName":"io.suite.legacy","iconBitmap":"AA=="}]' > "$OUT/w-legacy-rules.json"
+  push "$OUT/w-legacy-rules.json" /data/local/tmp/w-legacy-rules.json
+  local ct; ct=$(label_of "$P/files")
+  [ -n "$ct" ] && su_ "cp /data/local/tmp/w-legacy-rules.json $P/files/icon_rules.json && chown \$(stat -c %u:%g $P/files) $P/files/icon_rules.json && chcon $ct $P/files/icon_rules.json && rm -f /data/local/tmp/w-legacy-rules.json" \
+    || check "D17 ② 盘上放一份旧版规则文件" false
+  check "D17 ② 前提：盘上有旧版规则文件" su_ "test -s $P/files/icon_rules.json"
+  clear_logs
+  rule_sync || { check "D17 ② 打开设置页并找到同步按钮" false; return; }
+  st=$(rule_wait 300)
+  note "D17 ② 登记成旧版 JSON、内容是 ANIP 资源包时的状态行" "$st"
+  case "$st" in *"ANIP synced"*) check "D17 ② 格式改好之后，当次同步接着做完" true;; *) check "D17 ② 格式改好之后，当次同步接着做完" false; save_logs d17-anip-failed; return;; esac
+  check "D17 ② 已知答案：924 条（官方包原样）" grep_has "$st" "ANIP synced 924 rule icons"
+  check_eq "D17 ② 快照里的 PNG 数 = 状态行里的条数" "$(rule_count)" "$(printf '%s' "$st" | grep -o 'ANIP synced [0-9]*' | awk '{print $3}')"
+  check "D17 ② 登记的格式改成了 ANIP 资源包" grep_has "$(prefs_cat | prefs_get custom_sub_sources)" '"format":"ANIP_BUNDLE"'
+  check_eq "D17 ② 选中项仍是这个源" "$(prefs_cat | prefs_get active_ania_source)" custom_w1
+  check "D17 ② 日志记下了这次修复" hook_has "source format repaired: id=custom_w1 LEGACY_JSON -> ANIP_BUNDLE"
+  check "D17 ② 同步收尾完成（镜像 + 撤销清理）" wait_hook "rule sync follow-up" 150
+  # 收尾按同步实际走的格式（ANIP 资源包）判断：旧版规则文件不导入。导入的话会往快照目录里写 io.suite.legacy.png
+  check "D17 ② 盘上残留的旧版规则文件没有被导进刚同步好的规则库" not su_ "test -e $RULES/io.suite.legacy.png"
+  check "D17 ② 快照的版本记录还在（导入旧版规则会删掉它）" su_ "test -s $RULES/source.json"
+  check_eq "D17 ② 快照里的 PNG 数仍是 924（没有被旧文件增减）" "$(rule_count)" 924
+  check "D17 ② 旧版规则文件本身还在（同步不动它）" su_ "test -s $P/files/icon_rules.json"
+  dump; check "D17 ② 它仍在通知图标源分区" placed notif "W1Zip"
+  # 同步中途改了格式之后，设置页的源列表要跟着刷新：同一页上点「编辑订阅源」，选中的就是新格式
+  # （对抗自查 F-6：不刷新的话这里还显示旧格式，顺手保存就把它写回去了）
+  dump; tap_row_button "W1Zip" "More options" && { sleep 2; dump; tap_node "Edit source" >/dev/null && { sleep 2; shot_dialog d17-03-edit-after-repair >/dev/null 2>&1 || true; }; }
+  check "D17 ② 同步改了格式之后，「编辑订阅源」里选中的是新格式（ANIP 资源包）" python "$DIR/radios.py" "$OUT/_ui.xml" "$DENSITY" _checked "ANIP bundle"
+  as input keyevent KEYCODE_BACK; sleep 2
+  save_logs d17-anip
+  # ③ 认不出的 zip：不改，如实报「数据无效」
+  w1_prefs d17c "http://127.0.0.1:$PORT/junk.zip" LEGACY_JSON
+  clear_logs
+  rule_sync || { check "D17 ③ 打开设置页并找到同步按钮" false; return; }
+  st=$(rule_wait 120)
+  note "D17 ③ 认不出的 zip 的状态行" "$st"
+  check "D17 ③ 认不出的内容如实报「数据无效」" grep_has "$st" "Invalid data"
+  check "D17 ③ 登记的格式没改" grep_has "$(prefs_cat | prefs_get custom_sub_sources)" '"format":"LEGACY_JSON"'
+  check "D17 ③ 日志里没有修复" not hook_has "source format repaired"
+  check_eq "D17 ③ 选中项仍是这个源" "$(prefs_cat | prefs_get active_ania_source)" custom_w1
+  # ④ 登记成「ANIP 资源包」、内容却是 PICP 整库包：同步被拒时也要认出来
+  w1_prefs d17d "http://127.0.0.1:$PORT/good.zip" ANIP_BUNDLE
+  mark=$(server_mark); clear_logs
+  rule_sync || { check "D17 ④ 打开设置页并找到同步按钮" false; return; }
+  st=$(rule_wait 120)
+  note "D17 ④ 登记成 ANIP 资源包、内容是 PICP 整库包时的状态行" "$st"
+  shot d17-02-picp-under-anip
+  check "D17 ④ 状态行说明这个源其实是 PICP 整库包" grep_has "$st" "actually a PICP archive"
+  check "D17 ④ 登记的格式改成了 PICP 整库包" grep_has "$(prefs_cat | prefs_get custom_sub_sources)" '"format":"PICP_ZIPBALL"'
+  check_eq "D17 ④ 通知图标源的选中项不再指着它（回到内置源）" "$(prefs_cat | prefs_get active_ania_source)" ania_raw
+  check "D17 ④ 日志记下了这次修复" hook_has "source format repaired: id=custom_w1 ANIP_BUNDLE -> PICP_ZIPBALL"
+  check "D17 ④ 无暂存与归档残留" not rule_residue
+  check_eq "D17 ④ 整库只取了一次，没有开始下载" "$(server_count "$mark" /good.zip)" 1
+  check_eq "D17 ④ 图标库一个字节都没动" "$(picp_hash)" "$p0"
+  check "D17 应用没有崩溃、仍在运行" as pidof "$PKG"
+  save_logs d17-anip-picp
+  prefs_inject "$OUT/backup/optcon_prefs.xml"
+  su_ "rm -f $P/files/icon_rules.json"   # 场景放的旧版规则文件（restore 里也删一次，兜住中途失败）
+  SCENARIO_DONE=1
+}
+
+d18() {  # 非方形的上传图保持宽高比（批 W2）：240×120 与 120×240 的样图（蓝底上一个白圆）烘出来，圆还是圆、落在画布正中
+  local name
+  check "D18 前提：基线里没有配置 ${W_APP}（场景会删它的烘焙产物）" w_base_ok
+  python - "$OUT" <<'PY'
+import sys
+from PIL import Image, ImageDraw
+def make(path, w, h):   # 不透明的蓝底 + 正中一个直径 80px 的白色圆（不抗锯齿，边缘干净）
+    img = Image.new("RGBA", (w, h), (40, 90, 200, 255))
+    cx, cy, r = w // 2, h // 2, 40
+    ImageDraw.Draw(img).ellipse((cx - r, cy - r, cx + r - 1, cy + r - 1), fill=(255, 255, 255, 255))
+    img.save(path)
+make(sys.argv[1] + "/w-wide.png", 240, 120)
+make(sys.argv[1] + "/w-tall.png", 120, 240)
+PY
+  push_e2e "$OUT/w-wide.png" wide.png || { check "D18 把样图放进应用的 files/e2e/" false; return; }
+  push_e2e "$OUT/w-tall.png" tall.png
+  for name in wide tall; do   # 两张图缩进 96 的画布都是 0.4 倍：圆的直径 32px、圆心 (48, 48)
+    MSYS_NO_PATHCONV=1 python "$DIR/mkprefs.py" "$OUT/backup/optcon_prefs.xml" "$OUT/p-d18-$name.xml" \
+      "method_enabled_$W_APP_PKG=true" "strategy_$W_APP_PKG=ALGORITHM" "algo_source_$W_APP_PKG=LOCAL_FILE" "custom_path_$W_APP_PKG=$W_E2E/$name.png" >/dev/null
+    prefs_inject "$OUT/p-d18-$name.xml"
+    bake_config "$W_APP_PKG" "bar-$name" && pull_root "$W_E2E/bar-$name.png" "$OUT/d18-$name.png" \
+      || { check "D18 ${name}：按配置烘焙出图标" false; save_logs "d18-$name-failed"; w_cleanup; return; }
+    note "D18 ${name} 的产物" "$(python "$DIR/outbox.py" "$OUT/d18-$name.png" 2>&1)"
+    check "D18 ${name}：画布 96×96、圆心在正中、圆没有被拉成椭圆（直径 32±3）" \
+      python "$DIR/outbox.py" "$OUT/d18-$name.png" --size 96x96 --center 48 48 2 --square 2 --side 32 3
+  done
+  save_logs d18
+  prefs_inject "$OUT/backup/optcon_prefs.xml"
+  w_cleanup
+  SCENARIO_DONE=1
+}
+
+d19() {  # 归一化与重做（批 W3）：新烘焙的自适应 / PICP 图标是 96×96、内容居中、长边 86；
+         # 升级后首次启动把旧配方的「自适应拆解」重做一遍，别的路线不动；再启动不重做
+  local ct h_old h_after
+  check "D19 前提：基线里没有配置 ${W_APP}（场景会删它的烘焙产物）" w_base_ok
+  # —— 归一化：按配置烘焙（与详情页保存同一条路）——
+  python "$DIR/mkprefs.py" "$OUT/backup/optcon_prefs.xml" "$OUT/p-d19.xml" \
+    "method_enabled_$W_APP_PKG=true" "strategy_$W_APP_PKG=ASSET_IMPORT" "asset_sub_$W_APP_PKG=ADAPTIVE_DECOMPOSE" >/dev/null
+  prefs_inject "$OUT/p-d19.xml"
+  bake_config "$W_APP_PKG" norm-adaptive && pull_root "$W_E2E/norm-adaptive.png" "$OUT/d19-adaptive.png" \
+    || { check "D19 自适应图标：按配置烘焙出图标" false; save_logs d19-adaptive-failed; w_cleanup; return; }
+  note "D19 自适应图标的产物" "$(python "$DIR/outbox.py" "$OUT/d19-adaptive.png" 2>&1)"
+  # AdHammer 的前景层自带底色（一整块绿底）：按透明度取轮廓会烘出一块白方块——必须按颜色把图形取出来，可见像素占不到七成
+  # 长边 86±2、圆心 ±2：归一化把内容包围盒向外扩 1px 再画，抗锯齿边的 alpha 也过得了 32，量出来是 87 或 88（整跑 #2 实测：
+  # 按颜色取出的图形是 88、PICP 那一份是 87）；容差写成 ±1 是我写错了，产物本身是对的
+  check "D19 自适应图标：96×96、内容居中、长边 86、不是一整块实心方块" python "$DIR/outbox.py" "$OUT/d19-adaptive.png" --size 96x96 --center 48 48 2 --long 86 2 --max-coverage 0.70
+  # PICP 的素材按目标包名取：配置的包名就得是图标库里有图标的那个（不要求它装在设备上）；挑一个基线里没配置过的
+  W_PICP=$(w_picp_pkg) || { check "D19 前提：本地图标库里有非空的图标文件（单独跑 d19 之前要先跑 d15 同步真实库）" false; W_PICP=io.suite.picp; }
+  if [ "$W_PICP" != "io.suite.picp" ]; then
+    python "$DIR/mkprefs.py" "$OUT/backup/optcon_prefs.xml" "$OUT/p-d19p.xml" \
+      "method_enabled_$W_PICP=true" "strategy_$W_PICP=ASSET_IMPORT" "asset_sub_$W_PICP=PERFECT_ICONS" >/dev/null
+    prefs_inject "$OUT/p-d19p.xml"
+    bake_config "$W_PICP" norm-picp && pull_root "$W_E2E/norm-picp.png" "$OUT/d19-picp.png" \
+      || { check "D19 PICP 图标（$W_PICP）：按配置烘焙出图标" false; save_logs d19-picp-failed; w_cleanup; return; }
+    note "D19 PICP 图标（$W_PICP）的产物" "$(python "$DIR/outbox.py" "$OUT/d19-picp.png" 2>&1)"
+    check "D19 PICP 图标：96×96、内容居中、长边 86" python "$DIR/outbox.py" "$OUT/d19-picp.png" --size 96x96 --center 48 48 1 --long 86 1
+  fi
+  # —— 重做：升级后首次启动 ——
+  python - "$OUT" <<'PY'
+import sys
+from PIL import Image, ImageDraw
+img = Image.new("RGBA", (48, 48), (40, 90, 200, 255))   # 旧产物：明显不是 96×96 的一张图
+for x in range(6, 42):
+    img.putpixel((x, 24), (255, 255, 255, 255)); img.putpixel((24, x), (255, 255, 255, 255))
+img.save(sys.argv[1] + "/w-old.png")
+img = Image.new("RGBA", (240, 120), (40, 90, 200, 255))   # 「按本地图重绘」那一份的输入（同 d18 的宽图）
+cx, cy, r = 120, 60, 40
+ImageDraw.Draw(img).ellipse((cx - r, cy - r, cx + r - 1, cy + r - 1), fill=(255, 255, 255, 255))
+img.save(sys.argv[1] + "/w-wide.png")
+PY
+  printf '%s' '{"detail":"old","recipe":1}' > "$OUT/w-meta1.json"     # 带配方字段、值是旧配方
+  printf '%s' '{"detail":"old"}' > "$OUT/w-meta0.json"                # 0.20.0 及之前的写法：没有配方字段
+  # 值里有设备路径：不让 Git Bash 改写（续行符后面不能跟注释——整跑 #1 就是这样丢了配置）
+  MSYS_NO_PATHCONV=1 python "$DIR/mkprefs.py" "$OUT/backup/optcon_prefs.xml" "$OUT/p-d19b.xml" \
+    "method_enabled_$W_APP_PKG=true" "strategy_$W_APP_PKG=ASSET_IMPORT" "asset_sub_$W_APP_PKG=ADAPTIVE_DECOMPOSE" \
+    "method_enabled_$W_MANUAL=true" "strategy_$W_MANUAL=ALGORITHM" "algo_source_$W_MANUAL=LOCAL_FILE" "custom_path_$W_MANUAL=$W_E2E/wide.png" >/dev/null
+  prefs_inject "$OUT/p-d19b.xml"
+  push_e2e "$OUT/w-wide.png" wide.png
+  ct=$(label_of "$P/files")
+  push "$OUT/w-old.png" /data/local/tmp/w-old.png; push "$OUT/w-meta1.json" /data/local/tmp/w-meta1.json; push "$OUT/w-meta0.json" /data/local/tmp/w-meta0.json
+  [ -n "$ct" ] && su_ "cp /data/local/tmp/w-old.png $W_BAKED/$W_APP_PKG.png && cp /data/local/tmp/w-old.png $W_BAKED/$W_MANUAL.png && cp /data/local/tmp/w-meta1.json $W_BAKED/$W_APP_PKG.meta && cp /data/local/tmp/w-meta0.json $W_BAKED/$W_MANUAL.meta && chown \$(stat -c %u:%g $P/files) $W_BAKED/$W_APP_PKG.png $W_BAKED/$W_APP_PKG.meta $W_BAKED/$W_MANUAL.png $W_BAKED/$W_MANUAL.meta && chcon $ct $W_BAKED/$W_APP_PKG.png $W_BAKED/$W_APP_PKG.meta $W_BAKED/$W_MANUAL.png $W_BAKED/$W_MANUAL.meta" \
+    || check "D19 造出旧配方的产物（自适应拆解 + 按本地图重绘各一份）" false
+  h_old=$(su_ "sha256sum $W_BAKED/$W_MANUAL.png" | cut -c1-64)
+  clear_logs
+  app_launch || { check "D19 冷启动应用（启动时重做）" false; w_cleanup; return; }
+  check "D19 启动时把旧配方的自适应图标重做了一遍，别的没动" wait_hook "recipe rebake: 1 redone, 0 kept as-is" 180
+  check "D19 重做后 meta 记着新配方（2）" grep_has "$(su_ "cat $W_BAKED/$W_APP_PKG.meta" | tr -d '\r')" '"recipe":"2"'
+  pull_root "$W_BAKED/$W_APP_PKG.png" "$OUT/d19-rebaked.png" && check "D19 重做后的图标：96×96、居中、长边 86、不是实心方块" \
+    python "$DIR/outbox.py" "$OUT/d19-rebaked.png" --size 96x96 --center 48 48 2 --long 86 2 --max-coverage 0.70
+  note "D19 重做后的产物" "$(python "$DIR/outbox.py" "$OUT/d19-rebaked.png" 2>&1)"
+  check "D19 重做后共享目录里有它的镜像" as test -f "$SHARED/$W_APP_PKG.opticon"
+  check_eq "D19 镜像与烘焙产物逐字节相同" "$(as sha256sum "$SHARED/$W_APP_PKG.opticon" | cut -c1-64)" "$(su_ "sha256sum $W_BAKED/$W_APP_PKG.png" | cut -c1-64)"
+  check_eq "D19 按本地图重绘的应用没有重做：meta 还是旧的" "$(su_ "cat $W_BAKED/$W_MANUAL.meta" | tr -d '\r')" '{"detail":"old"}'
+  check_eq "D19 按本地图重绘的应用没有重做：图标逐字节相同" "$(su_ "sha256sum $W_BAKED/$W_MANUAL.png" | cut -c1-64)" "$h_old"
+  check "D19 配置没被重做改动（偏好里仍是自适应拆解）" grep_has "$(prefs_cat | prefs_get "asset_sub_$W_APP_PKG")" ADAPTIVE_DECOMPOSE
+  h_after=$(su_ "sha256sum $W_BAKED/$W_APP_PKG.png $W_BAKED/$W_APP_PKG.meta" | cut -c1-64 | tr '\n' ' ')
+  sleep 5; clear_logs
+  app_launch || { check "D19 再次冷启动" false; w_cleanup; return; }
+  sleep 12
+  check "D19 第二次启动不再重做（日志里没有重做）" not hook_has "recipe rebake"
+  check_eq "D19 第二次启动之后产物没变" "$(su_ "sha256sum $W_BAKED/$W_APP_PKG.png $W_BAKED/$W_APP_PKG.meta" | cut -c1-64 | tr '\n' ' ')" "$h_after"
+  save_logs d19-rebake
+  prefs_inject "$OUT/backup/optcon_prefs.xml"
+  w_cleanup
+  SCENARIO_DONE=1
+}
+
+d20() {  # 图标包浏览（批 W4）：一个图标一格，按 component 的别名也搜得到。已知答案从包里的 appfilter.xml 数出来
+  local apk path icons mappings query drawable k st
+  check "D20 前提：设备上装着图标包 ${W_PACK}" as pm path "$W_PACK_PKG"
+  check "D20 前提：基线里没有配置 ${W_APP}（场景会删它的烘焙产物）" w_base_ok
+  apk=$(as pm path "$W_PACK_PKG" | tr -d '\r' | sed 's/^package://' | head -1)
+  pull_root "$apk" "$OUT/w-pack.apk" || { check "D20 取到图标包的安装包" false; return; }
+  # 资源在包里的路径可能被混淆（Arcticons Black 里是 res/hAN.xml）：先按资源名 xml/appfilter 查出文件路径
+  path=$("$AAPT2" dump resources "$OUT/w-pack.apk" 2>/dev/null | grep -A1 "xml/appfilter$" | grep -o "res/[^ ]*\.xml" | head -1)
+  note "D20 appfilter.xml 在包里的路径" "${path:-（没找到）}"
+  check "D20 按资源名 xml/appfilter 找到它在包里的路径" test -n "$path"
+  "$AAPT2" dump xmltree --file "$path" "$OUT/w-pack.apk" > "$OUT/w-appfilter.txt" 2>/dev/null
+  check "D20 读出包里的 appfilter.xml" test -s "$OUT/w-appfilter.txt"
+  icons=""; mappings=""; query=""; drawable=""; k=0   # set -u：数不出来时后面引用的是空值，不是未定义的变量
+  eval "$(python "$DIR/packfilter.py" "$OUT/w-appfilter.txt" "$W_APP_PKG" "$W_APP")"
+  note "D20 已知答案（appfilter.xml）" "icons=$icons mappings=$mappings；别名条目 query=$query → drawable=$drawable（k=$k）"
+  rm -f "$OUT/w-pack.apk"   # 几十 MB 的安装包不留档
+  open_detail "$W_APP" || { check "D20 打开 ${W_APP} 的详情页" false; return; }
+  detail_switch on
+  tap_node "Current source" || { check "D20 详情页上有「Current source」" false; leave_discard; w_cleanup; return; }
+  sleep 2
+  scroll_to_node "Icon pack" && tap_node "Icon pack" || { check "D20 来源列表里有「Icon pack」" false; save_logs d20-failed; w_cleanup; return; }
+  wait_node "Choose asset" 0 15 >/dev/null || { check "D20 进入素材选择器" false; w_cleanup; return; }
+  tap_node "Select an icon pack" || { check "D20 选择器里有图标包的下拉框" false; shot d20-00-no-dropdown; w_cleanup; return; }
+  sleep 2
+  tap_node "$W_PACK" || { check "D20 下拉列表里有 ${W_PACK}" false; shot d20-00-dropdown; w_cleanup; return; }
+  st=$(wait_text '[0-9]+ icons . [0-9]+ mappings' 90) || { check "D20 计数行出现" false; save_logs d20-failed; w_cleanup; return; }
+  note "D20 计数行" "$st"
+  check_eq "D20 图标数 / 映射数 = 已知答案" "$(printf '%s' "$st" | sed 's/^\([0-9]*\) icons . \([0-9]*\) mappings$/\1\/\2/')" "$icons/$mappings"
+  shot d20-01-grid
+  if [ -z "$query" ]; then
+    check "D20 按 component 搜（没从 appfilter 里挑出只命中一个图标的查询词，没法判断）" false
+    w_cleanup; return
+  fi
+  tap_node "Search icons or app name" || { check "D20 选择器里有搜索框" false; w_cleanup; return; }
+  sleep 1; as input text "$query"
+  st=$(wait_text "1/$icons icons . [0-9]+ mappings" 30) || { check "D20 按 component 搜：只剩这一个图标" false; shot d20-02-search-failed; save_logs d20-failed; w_cleanup; return; }
+  note "D20 搜索（$query）后的计数行" "$st"
+  check "D20 按 component 搜：只剩这一个图标" true
+  check_eq "D20 搜索后的映射数 = 引用这个图标的 component 数" "$(printf '%s' "$st" | sed 's/.* icons . \([0-9]*\) mappings$/\1/')" "$k"
+  dump; check "D20 搜到的是那个共用的图标" node_xy "$drawable"
+  shot d20-02-search
+  tap_node "$drawable"; sleep 2; dump
+  check_eq "D20 选中后「Apply」可点" "$(python "$DIR/uinode.py" enabled "$OUT/_ui.xml" "Apply")" true
+  tap_node "Apply"; sleep 3
+  dump; check "D20 回到详情页，当前来源是这个图标包（行上显示包名）" node_xy "$W_PACK_PKG"
+  shot d20-03-detail
+  tap_node "Save"; sleep 8   # 顶栏的保存留在详情页（既有设计）：保存成功后返回，没有「未保存」的对话框
+  dump; shot d20-04-saved
+  check_eq "D20 保存：选中的图标写进了偏好" "$(prefs_cat | prefs_get "pack_drawable_$W_APP_PKG")" "$drawable"
+  check_eq "D20 保存：子策略是图标包" "$(prefs_cat | prefs_get "asset_sub_$W_APP_PKG")" ICON_PACK
+  check "D20 保存：烘焙产物发布到了共享目录" as test -f "$SHARED/$W_APP_PKG.opticon"
+  check "D20 保存之后仍停在详情页" node_xy "Status Bar Preview"
+  tap_node "Back"; sleep 2
+  wait_node "Settings" 0 20 >/dev/null && check "D20 保存之后按返回直接回首页（没有未保存的提示）" true || check "D20 保存之后按返回直接回首页（没有未保存的提示）" false
+  check "D20 应用没有崩溃、仍在运行" as pidof "$PKG"
+  save_logs d20
+  prefs_inject "$OUT/backup/optcon_prefs.xml"
+  w_cleanup
+  SCENARIO_DONE=1
+}
+
+d21() {  # Material 图标库按类别分段（批 W5）：类别标题独占一行、只占一行；点一个图标仍能选中并保存（批 W U18）
+  local xy="" cx="" cy="" rc=1
+  check "D21 前提：基线里没有配置 ${W_APP}（场景会删它的烘焙产物）" w_base_ok
+  open_detail "$W_APP" || { check "D21 打开 ${W_APP} 的详情页" false; return; }
+  detail_switch on
+  tap_node "Current source" || { check "D21 详情页上有「Current source」" false; leave_discard; return; }
+  sleep 2
+  scroll_to_node "Material icon library" && tap_node "Material icon library" || { check "D21 来源列表里有「Material icon library」" false; leave_discard; return; }
+  wait_node "Communication" 0 15 >/dev/null || { check "D21 弹层里出现第一个类别名" false; save_logs d21-failed; w_cleanup; return; }
+  sleep 2; shot_dialog d21-01-grid || true
+  xy=$(python "$DIR/uinode.py" gridheader "$OUT/_ui.xml" "Communication"); rc=$?
+  note "D21 第一个类别标题（Communication）" "$xy"
+  check "D21 类别标题独占一行（标题这一行里没有格子）、只占一行" test "$rc" = 0 -a "${xy%% *}" = ok
+  [ "$rc" = 0 ] || { save_logs d21-failed; w_cleanup; return; }   # 拿不到格子的坐标，往下没法点
+  read -r _ cx cy <<< "$xy"
+  as input tap "$cx" "$cy"; sleep 3
+  dump
+  check "D21 点第一个图标之后弹层收起" no_node "Communication"
+  check "D21 当前来源显示所选图标的名字（第一个类别里的第一个：Chat）" node_xy "Chat"
+  shot d21-02-picked
+  tap_node "Save"; sleep 8   # 顶栏的保存留在详情页（既有设计）
+  check_eq "D21 保存：来源是 Material 图标库" "$(prefs_cat | prefs_get "algo_source_$W_APP_PKG")" MATERIAL_LIB
+  check_eq "D21 保存：图标名是 Chat" "$(prefs_cat | prefs_get "material_icon_$W_APP_PKG")" Chat
+  check "D21 保存：所选图标渲染成了资产位图" su_ "test -s $P/files/assets/material-Chat.png"
+  pull_root "$W_BAKED/$W_APP_PKG.png" "$OUT/d21-baked.png" && check "D21 保存：烘焙产物是 96×96" python "$DIR/outbox.py" "$OUT/d21-baked.png" --size 96x96
+  check "D21 保存：烘焙产物发布到了共享目录" as test -f "$SHARED/$W_APP_PKG.opticon"
+  dump; check "D21 保存之后仍停在详情页" node_xy "Status Bar Preview"
+  tap_node "Back"; sleep 2
+  wait_node "Settings" 0 20 >/dev/null && check "D21 保存之后按返回直接回首页（没有未保存的提示）" true || check "D21 保存之后按返回直接回首页（没有未保存的提示）" false
+  check "D21 应用没有崩溃、仍在运行" as pidof "$PKG"
+  save_logs d21
+  prefs_inject "$OUT/backup/optcon_prefs.xml"
+  w_cleanup
+  SCENARIO_DONE=1
+}
+
+d22() {  # 文案与首页（批 W6 / W8）：首页计数、未改动应用的状态标签、未启用时没有预览卡、来源标签本地化、
+         # 设置页的说明、Android 17 以下的设备上没有「Notification Style」分区
+  local want tag
+  prefs_inject "$OUT/backup/optcon_prefs.xml"
+  want=$(tr -d '\r' < "$OUT/backup/optcon_prefs.xml" | grep -c '<boolean name="method_enabled_[^"]*" value="true"')
+  app_launch || { check "D22 冷启动应用" false; return; }
+  dump
+  check "D22 首页状态行带「Apps configured: N」，N = 偏好里启用了自定义图标的应用数" \
+    grep_has "$(ui_text 'Module connected . Apps configured: [0-9]+')" "Apps configured: $want"
+  check "D22 ${W_APP} 的卡片上有「Adaptive」标签" node_xy "Adaptive"
+  shot d22-01-home
+  note "D22 视觉判读（需要原生视觉模型）" "d22-01-home.png：未改动应用卡片上的「Adaptive」标签应是灰色的普通字，明显弱于「Lib」「Perfect」这类强调标签；d22-02-detail-off.png / d22-03-detail-on.png：未启用时顶部没有预览卡，启用后出现；d22-01-home.png 顶部状态行：Module connected · Apps configured: $want"
+  open_detail "$W_APP" || { check "D22 打开 ${W_APP} 的详情页" false; return; }
+  shot d22-02-detail-off
+  check "D22 未启用时没有预览卡" no_node "Status Bar Preview"
+  detail_switch on
+  shot d22-03-detail-on
+  check "D22 启用后出现预览卡" node_xy "Status Bar Preview"
+  tag=$(ui_text 'Source: .*'); note "D22 详情页上的来源标签" "${tag:-（没有）}"
+  # 枚举名都是连续的大写字母（ADAPTIVE、PICP、ICONPACK_MANUAL、AUTO_MISS…）；本地化的标签首字母之后就是小写
+  check "D22 来源标签是一句本地化的文字（首字母之后是小写）" python "$DIR/uinode.py" text "$OUT/_ui.xml" 'Source: [A-Z][a-z].*'
+  check "D22 来源标签里没有枚举名（ADAPTIVE、PICP 这类）" not python "$DIR/uinode.py" text "$OUT/_ui.xml" 'Source: [A-Z]{2,}'
+  leave_discard
+  open_settings || { check "D22 打开设置页" false; return; }
+  # Android 17 以下藏掉的只是「Notification area icons」这一行（hook 只在 17 上存在）；「Notification Style」分区标题
+  # 和下面的「强制单色」都还在（对抗自查 F-11：标题跟着藏掉的话那张卡就没有分组了）
+  scroll_to_node "Notification Style" || { check "D22 设置页上有「Notification Style」分区标题" false; return; }
+  dump
+  check "D22 设置页上有「Notification Style」分区标题" node_xy "Notification Style"
+  check "D22 这台设备（Android 16）上没有「Notification area icons」这一行" no_node "Notification area icons"
+  # 「强制单色」的卡片多半还在屏幕下沿之外（标题刚滚进来时它还没进来——整跑 #6 这里找了一下没找到）：先滚进屏幕再找
+  scroll_to_node "Force monochrome (experimental)" || { check "D22 「强制单色」的卡片还在分区标题之下" false; return; }
+  dump
+  check "D22 「强制单色」的卡片还在分区标题之下" node_xy "Force monochrome (experimental)"
+  open_settings || { check "D22 再次打开设置页" false; return; }
+  scroll_to_node "Show fine-tune options" || { check "D22 设置页上有「Show fine-tune options」" false; return; }
+  check "D22 「Show fine-tune options」的说明是一句完整的话" grep_has "$(ui_text 'Off = every app is processed.*')" "advanced sliders"
+  SCENARIO_DONE=1
+}
+
+d23() {  # 自定义源的地址校验（批 W7）：不合规的地址在输入框下面说明原因、「Add」不可点；改对就好
+  local n0
+  prefs_inject "$OUT/backup/optcon_prefs.xml"
+  n0=$(prefs_cat | prefs_get custom_sub_sources)
+  goto_picp >/dev/null || { check "D23 进入应用图标源分区" false; return; }
+  tap_below "App Icon Sources" "Add Custom" || { check "D23 点开「Add Custom」" false; return; }
+  sleep 2
+  tap_field 0; sleep 1; as input text "SuiteURL"; sleep 1
+  tap_node "PICP zipball"; sleep 1
+  tap_field 1; sleep 1
+  as input text "http://example.com/x.zip"; sleep 2; dump
+  check "D23 http 开头：输入框下面说明「必须以 https:// 开头」" node_xy "The address must start with https://"
+  check_eq "D23 http 开头：「Add」不可点" "$(python "$DIR/uinode.py" enabled "$OUT/_ui.xml" "Add")" false
+  shot_dialog d23-01-not-https || true
+  clear_field; as input text "https://example.com/a%sb.zip"; sleep 2; dump
+  check "D23 带空格：说明「地址里不能有空格」" node_xy "The address cannot contain spaces"
+  check_eq "D23 带空格：「Add」不可点" "$(python "$DIR/uinode.py" enabled "$OUT/_ui.xml" "Add")" false
+  clear_field; as input text "https://"; sleep 2; dump
+  check "D23 没有主机名：说明「https:// 后面缺少主机名」" node_xy "The address is missing a host name after https://"
+  clear_field; as input text "https://example.com/x.zip"; sleep 2; dump
+  check "D23 改对之后说明消失" not python "$DIR/uinode.py" text "$OUT/_ui.xml" 'The address (cannot contain spaces|must start with https://|is missing a host name)'
+  check_eq "D23 改对之后「Add」可点" "$(python "$DIR/uinode.py" enabled "$OUT/_ui.xml" "Add")" true
+  shot_dialog d23-02-valid || true
+  tap_node "Cancel"; sleep 2
+  check_eq "D23 取消之后没有多出源" "$(prefs_cat | prefs_get custom_sub_sources)" "$n0"
+  SCENARIO_DONE=1
+}
+
+d24() {  # 源列表的行（批 W8）：内置源不再常驻描述与项目地址，地址收进「⋮」菜单的「Project page」；自定义源照旧显示自己的说明
+  local anip="Android Notification Icon Project (ANIP, formerly AndroidNotifyIconAdapt)"
+  open_settings || { check "D24 打开设置页" false; return; }
+  shot d24-01-notif-section
+  check "D24 内置通知图标源的行下没有描述文字" not ui_text '.*BetterAndroid community.*'
+  check "D24 内置通知图标源的行上没有项目地址" not ui_text '.*github\.com/BetterAndroid.*'
+  tap_row_button "$anip" "More options" || { check "D24 打开内置源的菜单" false; return; }
+  sleep 2; shot_dialog d24-02-builtin-menu || true
+  check "D24 内置源的菜单里有「Project page」" node_xy "Project page"
+  as input keyevent KEYCODE_BACK; sleep 2     # 收起菜单；不去打开浏览器
+  goto_picp >/dev/null || { check "D24 进入应用图标源分区" false; return; }
+  check "D24 内置应用图标源的行上没有项目地址" not ui_text '.*github\.com/pzcn.*'
+  tap_row_button "Perfect Icons Completion Project (PICP)" "More options"; sleep 2; dump   # 菜单是点了之后才有的：重新采界面树
+  check "D24 内置应用图标源的菜单里也有「Project page」" node_xy "Project page"
+  as input keyevent KEYCODE_BACK; sleep 2
+  # 自定义源：说明与说明里的链接照旧显示在行下
+  python "$DIR/mkprefs.py" "$OUT/backup/optcon_prefs.xml" "$OUT/p-d24.xml" \
+    'custom_sub_sources=[{"id":"custom_row","name":"SuiteRow","url":"https://example.com/row.zip","description":"Suite row description\nhttps://example.com/row-home","format":"PICP_ZIPBALL"}]' \
+    active_picp_source- custom_sources_formats_migrated=1 >/dev/null
+  prefs_inject "$OUT/p-d24.xml"
+  goto_picp >/dev/null || { check "D24 再次进入应用图标源分区" false; return; }
+  scroll_to_node "https://example.com/row-home" || { check "D24 自定义源说明里的链接在页面上" false; shot d24-03-custom-row; prefs_inject "$OUT/backup/optcon_prefs.xml"; return; }
+  dump
+  check "D24 自定义源的行下仍显示它的说明" node_xy "Suite row description"
+  check "D24 自定义源说明里的链接仍显示" node_xy "https://example.com/row-home"
+  shot d24-03-custom-row
+  tap_row_button "SuiteRow" "More options"; sleep 2; dump
+  check "D24 自定义源的菜单里是「Edit source」" node_xy "Edit source"
+  check "D24 自定义源的菜单里没有「Project page」" no_node "Project page"
+  as input keyevent KEYCODE_BACK; sleep 2
+  prefs_inject "$OUT/backup/optcon_prefs.xml"
+  SCENARIO_DONE=1
+}
+
 # ═══════════════ 备份 / 还原 / 报告 ═══════════════
 
 setup() {
   require_avd
   adb -s "$S" logcat -c -b all
+  anr_traces_snapshot   # 记下此刻 /data/anr 里有哪些 traces：报告末尾只看运行期间新出的
   # 宿主负载过高就不跑（见 lib.sh 的「宿主机负载」）：这时跑出来的失败和被测包无关
   local h r; h=$(host_load); r="${h#*,}"
   note "环境：宿主机负载（开始时）" "CPU ${h%%,*}%，提交率 ${r%%,*}%，硬缺页 ${r#*,} 每秒"
@@ -936,6 +1436,8 @@ restore() {
   su_ "rm -f $HOOK_CACHE/$D5_PLAIN.png $HOOK_CACHE/$D5_CUSTOM.png"   # 以防场景中途失败
   su_ "rmdir /data/user/0/com.android.systemui/cache/opticon_hook_icons 2>/dev/null"   # 早期版本误建在普通存储下的空目录
   su_ "rm -f $P/files/fankes_cache/$D5_PLAIN.png $P/files/fankes_cache/$D5_CUSTOM.png /data/local/tmp/opticon-prefs.xml /data/local/tmp/suite-src.png /data/local/tmp/opticon-suite-picp.tar $P/files/baked/suite-src.png $P/files/baked/suite-plant.png $P/files/baked/$D5_PLAIN.png $P/files/baked/$D5_CUSTOM.png"
+  w_cleanup   # 批 W 的场景中途失败时留下的烘焙产物、镜像与临时文件
+  su_ "rm -f $P/files/icon_rules.json"   # d17 放的旧版规则文件（场景收尾没走到时）
   check "还原：临时文件已清除" not su_ "test -e /data/local/tmp/opticon-prefs.xml -o -e /data/local/tmp/suite-src.png -o -e /data/local/tmp/opticon-suite-picp.tar -o -e $P/files/baked/suite-plant.png"
   # d14 动过总开关：它不在偏好文件里，备份还原不了。不一样就按开始前的值把共享文件写回去，再核对
   # （d14 中途失败时开关可能停在关：只核对不还原，后面的场景和下一轮都会带着一个关着的总开关）
@@ -959,6 +1461,26 @@ report() {
   # 崩溃总闸：任何场景里被测应用或系统界面崩过，整份报告都不算通过
   check "全程被测应用没有崩溃" not crash_of "$PKG"
   check "全程系统界面没有崩溃" not crash_of com.android.systemui
+  # ANR 总闸：运行期间被测应用被系统判过「没有响应」的，把 traces 拉下来分类——栈里有应用代码的（或分不了类的）
+  # 才判红；只在模拟器的渲染层里卡住的记成环境卡顿，写进备注（见 lib.sh 的「ANR 的分类」）
+  anr_pull_traces
+  if anr_of "$PKG"; then
+    note "运行期间被测应用的 ANR（events）" "$(grep -- ",$PKG," "$OUT/anrs.log" 2>/dev/null | tail -n 3 | cut -c1-230 | tr '
+' ';')"
+    if anr_verdict_app; then
+      note "ANR traces 的分类" "$(head -n 20 "$OUT/anr-class.txt" 2>/dev/null | tr '	' ' ' | tr '
+' ';' | cut -c1-500)"
+      check "全程被测应用没有由自身代码造成的 ANR" false
+    else
+      note "ANR traces 的分类" "$(head -n 20 "$OUT/anr-class.txt" 2>/dev/null | tr '	' ' ' | tr '
+' ';' | cut -c1-500)"
+      check "全程被测应用没有由自身代码造成的 ANR（渲染层的环境卡顿不算，见备注）" true
+    fi
+  else
+    check "全程被测应用没有 ANR（没有被系统判「没有响应」）" true
+  fi
+  [ "$LAUNCH_RESTARTS" = "0" ] || note "应用首页 30 秒内没就绪、重启了一次应用的次数" "$LAUNCH_RESTARTS（模拟器的渲染管线卡住；见上面的备注）"
+  check "全程系统界面没有 ANR" not anr_of com.android.systemui
   local f="$OUT/REPORT.md" pass fail
   pass=$(grep -c '^PASS' "$RESULTS"); fail=$(grep -c '^FAIL' "$RESULTS")
   {
@@ -988,7 +1510,7 @@ want() {  # 场景是否要跑
 CLEANED=0
 if ! setup; then log "准备阶段失败，终止"; trap on_exit EXIT; restore; exit 1; fi
 trap on_exit EXIT
-for s in d1 d2 d3 d4 d5 d6 d6b d7 d8 d9 d10 d10b d11 d12 d13 d14 d15 d16; do
+for s in d1 d2 d3 d4 d5 d6 d6b d7 d8 d9 d10 d10b d11 d12 d13 d14 d15 d16 d17 d18 d19 d20 d21 d22 d23 d24; do
   want "$s" || continue
   if [ "$DEVICE_DEAD" = "1" ]; then log "设备已经不接收点击，$s 不跑了"; continue; fi
   h=$(host_load); r="${h#*,}"

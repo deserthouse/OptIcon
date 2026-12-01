@@ -362,34 +362,31 @@ object NotificationHook {
     /** Preload most recent icons into cache (background thread only) */
     private fun preloadIcons() {
         try {
-            val files = mutableListOf<File>()
+            val candidates = mutableListOf<Pair<File, String>>()   // 文件 → 包名
             // Priority order mirrors loadIconForPackage: production shared dir
             // first, then tmp dir, then module filesDir (dev/root scenarios)
-            fun isIconFile(f: File) =
-                f.isFile && (f.name.endsWith(".png") || f.name.endsWith(SHARED_ICON_EXT))
-            if (SHARED_ICON_DIR.isDirectory) {
-                SHARED_ICON_DIR.listFiles()?.filter(::isIconFile)?.let { files.addAll(it) }
-            }
-            if (WORLD_BAKED_DIR.isDirectory) {
-                WORLD_BAKED_DIR.listFiles()?.filter(::isIconFile)?.let { files.addAll(it) }
-            }
-            val dir = moduleFilesDir
-            if (dir != null) {
-                for (dirName in listOf(BAKED_DIR, FANKES_DIR)) {
-                    val sub = File(dir, dirName)
-                    if (sub.isDirectory) {
-                        sub.listFiles()?.filter { it.isFile && it.name.endsWith(".png") }?.let { files.addAll(it) }
-                    }
+            fun add(dir: File?) {
+                val files = dir?.takeIf { it.isDirectory }?.listFiles() ?: return
+                for (f in files) {
+                    if (!f.isFile) continue
+                    // 只认「去掉后缀像包名」的文件：开关、版本戳这类控制文件不是候选（批 W U20）
+                    val pkg = IconFileName.packageOf(f.name) ?: continue
+                    candidates.add(f to pkg)
                 }
             }
-            files.sortByDescending { it.lastModified() }
-            var loaded = 0
-            for (f in files) {
-                if (loaded >= PRELOAD_LIMIT) break
-                val pkg = f.name.removeSuffix(SHARED_ICON_EXT).ifEmpty { f.name.removeSuffix(".png") }
-                if (loadIconForPackage(pkg) != null) loaded++
+            add(SHARED_ICON_DIR)
+            add(WORLD_BAKED_DIR)
+            val dir = moduleFilesDir
+            if (dir != null) {
+                for (dirName in listOf(BAKED_DIR, FANKES_DIR)) add(File(dir, dirName))
             }
-            TraceLogger.i(TAG, "Preloaded $loaded icons into cache (${files.size} candidates)")
+            candidates.sortByDescending { it.first.lastModified() }
+            var loaded = 0
+            for ((_, pkg) in candidates) {
+                if (loaded >= PRELOAD_LIMIT) break
+                if (loadIconForPackage(pkg) != null) loaded++   // 只在真加载到时计数
+            }
+            TraceLogger.i(TAG, "Preloaded $loaded icons into cache (${candidates.size} candidates)")
         } catch (e: Throwable) {
             TraceLogger.w(TAG, "preloadIcons: ${e.message}")
         }
@@ -487,13 +484,10 @@ object NotificationHook {
                         HookLibSync.requestSync()
                         return
                     }
-                    val isIconFile = path.endsWith(SHARED_ICON_EXT) || path.endsWith(".png")
-                    if (!isIconFile) return
-                    val pkg = path.removeSuffix(SHARED_ICON_EXT).removeSuffix(".png")
-                    if (pkg.isNotEmpty()) {
-                        iconCache.remove(pkg)
-                        TraceLogger.d(TAG, "Cache invalidated: $pkg (${sub.name})")
-                    }
+                    // 图标文件才作废缓存；解析规则与预加载共用（批 W U20）
+                    val pkg = IconFileName.packageOf(path) ?: return
+                    iconCache.remove(pkg)
+                    TraceLogger.d(TAG, "Cache invalidated: $pkg (${sub.name})")
                 }
             }.apply { startWatching() }
         } catch (e: Throwable) {
@@ -616,8 +610,6 @@ object NotificationHook {
                                 // and re-enabling could never reach this process
                                 // without a SystemUI restart.
                                 maybeRefreshMasterSwitch()
-                                // OI-08: refresh before the gate (see createIcons).
-                            maybeRefreshMasterSwitch()
                             if (initialized && masterEnabled) {
                                 val entry = chain.getArg(0)
                                 val sbn = sbnField.get(entry) as? StatusBarNotification

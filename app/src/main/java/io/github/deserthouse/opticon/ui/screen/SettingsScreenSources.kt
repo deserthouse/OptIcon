@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.core.net.toUri
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -52,10 +53,12 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import io.github.deserthouse.opticon.BuildConfig
 import io.github.deserthouse.opticon.R
 import io.github.deserthouse.opticon.domain.SourceFormat
 import io.github.deserthouse.opticon.ui.theme.OptShapes
 import io.github.deserthouse.opticon.util.PreferenceManager
+import io.github.deserthouse.opticon.util.SourceUrl
 
 /** 订阅源管理与致谢组件（Q20 拆分自 SettingsScreen.kt）。 */
 
@@ -157,6 +160,23 @@ internal fun SourceFormatPicker(
  */
 private val SourceDialogProperties = DialogProperties(decorFitsSystemWindows = false)
 
+/**
+ * 地址输入框：空着不算错（只是不能提交）；别的不通过在输入框下方给出原因（批 W U14）。
+ * 调试包放行回环地址上的明文（设备验证套件靠它添加本机测试源），正式包只认 https。
+ */
+private fun shownUrlProblem(check: SourceUrl.Checked): SourceUrl.Problem? =
+    (check as? SourceUrl.Checked.Invalid)?.problem?.takeIf { it != SourceUrl.Problem.EMPTY }
+
+@Composable
+private fun urlErrorLabel(problem: SourceUrl.Problem): String = stringResource(
+    when (problem) {
+        SourceUrl.Problem.WHITESPACE -> R.string.source_url_error_whitespace
+        SourceUrl.Problem.NOT_HTTPS -> R.string.source_url_error_not_https
+        // NO_HOST；EMPTY 不显示原因，不会走到这里
+        else -> R.string.source_url_error_no_host
+    }
+)
+
 @Composable
 internal fun AddSourceDialog(onDismiss: () -> Unit, onConfirm: (String, String, String, SourceFormat) -> Unit) {
     // 修复批（X-10）：输入用可保存的状态——界面重建（转屏等）不丢；内容区可滚动。
@@ -166,6 +186,8 @@ internal fun AddSourceDialog(onDismiss: () -> Unit, onConfirm: (String, String, 
     // V3 (batch SYNC): format is mandatory — the URL does not determine the
     // payload, so nothing is guessed; save stays disabled until chosen.
     var format by rememberSaveable { mutableStateOf<SourceFormat?>(null) }
+    val urlCheck = SourceUrl.check(url, allowLoopbackHttp = BuildConfig.DEBUG)
+    val urlError = shownUrlProblem(urlCheck)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -186,6 +208,8 @@ internal fun AddSourceDialog(onDismiss: () -> Unit, onConfirm: (String, String, 
                     label = { Text(stringResource(R.string.source_url_label)) },
                     placeholder = { Text(stringResource(R.string.source_url_placeholder)) },
                     singleLine = true,
+                    isError = urlError != null,
+                    supportingText = urlError?.let { problem -> { Text(urlErrorLabel(problem)) } },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
@@ -201,8 +225,10 @@ internal fun AddSourceDialog(onDismiss: () -> Unit, onConfirm: (String, String, 
         },
         confirmButton = {
             TextButton(
-                onClick = { format?.let { onConfirm(name, url, desc, it) } },
-                enabled = name.isNotBlank() && url.isNotBlank() && format != null
+                onClick = {
+                    format?.let { f -> (urlCheck as? SourceUrl.Checked.Ok)?.let { onConfirm(name, it.url, desc, f) } }
+                },
+                enabled = name.isNotBlank() && urlCheck is SourceUrl.Checked.Ok && format != null
             ) { Text(stringResource(R.string.add_btn)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel_btn)) } }
@@ -219,11 +245,17 @@ internal fun EditSourceDialog(
 ) {
     var name by rememberSaveable(source.id) { mutableStateOf(source.name) }
     var url by rememberSaveable(source.id) { mutableStateOf(source.url) }
-    var desc by rememberSaveable(source.id) { mutableStateOf(source.description) }
     // 待确认格式的源（修复批 X-02）不预选任何格式：用户必须选定一个才能保存。
     var format by rememberSaveable(source.id) {
         mutableStateOf<SourceFormat?>(source.format.takeUnless { it == SourceFormat.UNSPECIFIED })
     }
+    // 内置源的介绍在列表里不再常驻（批 W8）：这个只读对话框是还看得到它的地方。内置源的 description 字段是空的，
+    // 介绍在字符串资源里（对抗自查 F-8：此前这里是一个空的「描述」框）
+    val intro = if (isBuiltin) getSourceDescription(source) else null
+    var desc by rememberSaveable(source.id) { mutableStateOf(intro ?: source.description) }
+    // 批 W U14：地址必须合法才能保存 / 复制为自定义源（旧版存进来的明文地址会在这里被要求改正）
+    val urlCheck = SourceUrl.check(url, allowLoopbackHttp = BuildConfig.DEBUG)
+    val urlError = shownUrlProblem(urlCheck)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -256,6 +288,8 @@ internal fun EditSourceDialog(
                     label = { Text(stringResource(R.string.source_url_label)) },
                     singleLine = true,
                     readOnly = isBuiltin,
+                    isError = urlError != null,
+                    supportingText = urlError?.let { problem -> { Text(urlErrorLabel(problem)) } },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
@@ -277,19 +311,22 @@ internal fun EditSourceDialog(
         },
         confirmButton = {
             if (isBuiltin) {
-                TextButton(onClick = {
-                    format?.let { onCopyToCustom(name, url, desc, it) }
-                }) {
+                TextButton(
+                    onClick = {
+                        format?.let { f -> (urlCheck as? SourceUrl.Checked.Ok)?.let { onCopyToCustom(name, it.url, desc, f) } }
+                    },
+                    enabled = urlCheck is SourceUrl.Checked.Ok
+                ) {
                     Text(stringResource(R.string.copy_to_custom), color = MaterialTheme.colorScheme.primary)
                 }
             } else {
                 TextButton(
                     onClick = {
-                        format?.let {
-                            if (name.isNotBlank() && url.isNotBlank()) onConfirm(source.id, name, url, desc, it)
+                        format?.let { f ->
+                            (urlCheck as? SourceUrl.Checked.Ok)?.let { if (name.isNotBlank()) onConfirm(source.id, name, it.url, desc, f) }
                         }
                     },
-                    enabled = name.isNotBlank() && url.isNotBlank() && format != null
+                    enabled = name.isNotBlank() && urlCheck is SourceUrl.Checked.Ok && format != null
                 ) { Text(stringResource(R.string.save_btn)) }
             }
         },
@@ -393,6 +430,11 @@ internal fun SourceSection(
                 // ME-10: row reads as name + selection + overflow; edit/delete
                 // moved into the menu (delete keeps its O-4 confirm dialog).
                 var rowMenuOpen by remember(source.id) { mutableStateOf(false) }
+                // 批 W8（2026-11-30 审查）：内置源的介绍不再常驻在列表里——那两三行是读一次就够的静态说明，
+                // 常驻会把「当前源 / 最近同步 / 要处理的问题」挤到下面。项目主页收进「⋮」菜单，介绍在「编辑订阅源」
+                // 的只读对话框里还看得到；自定义源照旧显示自己的说明。
+                val builtin = PreferenceManager.isBuiltinSource(source.id)
+                val builtinLink = if (builtin) descriptionLink(getSourceDescription(source), findInline = true) else null
                 Row(Modifier.fillMaxWidth()
                     .selectable(selected = activeId == source.id, role = Role.RadioButton) { onSelect(source.id) }
                     .padding(vertical = 6.dp, horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -400,8 +442,15 @@ internal fun SourceSection(
                     Text(getSourceDisplayName(source), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f),
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Box {
-                        IconButton(onClick = { rowMenuOpen = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.cd_more_options), Modifier.size(18.dp)) }
+                    IconButton(onClick = { rowMenuOpen = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.cd_more_options), Modifier.size(18.dp)) }
                         DropdownMenu(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {
+                            if (builtinLink != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.source_project_page)) },
+                                    // 没有应用能打开这种地址时不让它崩（极少数精简过的系统）
+                                    onClick = { rowMenuOpen = false; runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, builtinLink.toUri())) } }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.cd_edit_source)) },
                                 onClick = { rowMenuOpen = false; onEditSource(source) }
@@ -415,15 +464,15 @@ internal fun SourceSection(
                 }
                 // Description + link (aligned under the row text: 16dp indent
                 // + radio 48dp touch target)
-                val description = getSourceDescription(source)
+                val description = if (builtin) null else getSourceDescription(source)
                 // 待确认格式的源（修复批 X-02）：两个列表都显示，带提示等用户选定格式
                 val needsFormat = source.format == SourceFormat.UNSPECIFIED
                 if (needsFormat || description != null) {
                     val fullDesc = description.orEmpty()
                     val lines = fullDesc.split("\n")
-                    val linkUrl = lines.lastOrNull()?.takeIf { it.startsWith("http") }
-                    // Q14：描述仅一行 URL 时不再把同一 URL 又当描述文本渲染
-                    val descText = lines.filterNot { it == linkUrl }.joinToString("\n")
+                    val linkUrl = descriptionLink(fullDesc)
+                    // Q14：描述仅一行 URL 时不再把同一 URL 又当描述文本渲染（地址行前后带了空格也一样）
+                    val descText = lines.filterNot { it.trim() == linkUrl }.joinToString("\n")
                     Column(Modifier.padding(start = 68.dp, end = 16.dp)) {
                         if (needsFormat) {
                             Text(
@@ -437,7 +486,7 @@ internal fun SourceSection(
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .clip(OptShapes.small)
-                                .clickable { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(linkUrl))) }
+                                .clickable { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(linkUrl))) } }
                                 .padding(vertical = 6.dp)) {
                                 Text(linkUrl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.width(4.dp))

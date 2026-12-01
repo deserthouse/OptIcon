@@ -88,7 +88,7 @@ import kotlinx.coroutines.withContext
 // window. The picker holds a DRAFT selection — cancel changes nothing,
 // Apply commits atomically via ViewModel.applyAssetSelection.
 // Perf measures kept: stable keys, 60ms decode debounce, LruCache,
-// launcher-style ordering (sortPackIcons), distinctBy dedup upstream.
+// launcher-style ordering (sortPackIcons); one cell per drawable (aggregation upstream, 批 W4).
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -128,7 +128,7 @@ fun AssetPickerScreen(
     }
 
     // Pack icon list, scoped to the draft pack
-    var packIcons by remember { mutableStateOf<List<IconPackEngine.PackIconEntry>>(emptyList()) }
+    var packIcons by remember { mutableStateOf<List<IconPackEngine.PackIcon>>(emptyList()) }
     // Q9（C11 模式补全）：加载中/确无图标二分——网格区不再静默空白
     var packLoaded by remember { mutableStateOf(false) }
     LaunchedEffect(draftPack) {
@@ -326,7 +326,7 @@ private fun IconPackPickerSection(
     state: AppDetailState,
     draftPack: String?,
     draftDrawable: String?,
-    packIcons: List<IconPackEngine.PackIconEntry>,
+    packIcons: List<IconPackEngine.PackIcon>,
     packLoaded: Boolean,
     onPickPack: (String) -> Unit,
     onPickDrawable: (String) -> Unit
@@ -413,7 +413,11 @@ private fun IconPackPickerSection(
                 IconPackEngine.sortPackIcons(packIcons, state.packageName, state.appName, query)
             }
         }
-        Text("${displayIcons.size}/${packIcons.size} ${stringResource(R.string.icons_available)}",
+        // 计数分开写（批 W4）：图标数（筛选时「显示/全部」）与映射条数是两回事——
+        // 同一个图标可以被多个应用引用，一格只算一个图标。
+        val mappings = displayIcons.sumOf { it.components.size }
+        val shown = if (displayIcons.size == packIcons.size) "${packIcons.size}" else "${displayIcons.size}/${packIcons.size}"
+        Text(stringResource(R.string.pack_icons_count, shown, mappings),
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
 
@@ -426,12 +430,12 @@ private fun IconPackPickerSection(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            items(displayIcons, key = { "${it.componentRaw}_${it.drawableName}" }) { entry ->
+            items(displayIcons, key = { it.drawableName }) { icon ->
                 PickerIconCell(
-                    entry = entry,
+                    icon = icon,
                     packPkg = draftPack ?: "",
-                    selected = draftDrawable == entry.drawableName,
-                    onSelect = { onPickDrawable(entry.drawableName) }
+                    selected = draftDrawable == icon.drawableName,
+                    onSelect = { onPickDrawable(icon.drawableName) }
                 )
             }
         }
@@ -446,17 +450,17 @@ private fun subOf(name: String): AssetSubStrategy =
 //     selection marks, neutral placeholder (no decorative fallback icon) ━━━
 @Composable
 private fun PickerIconCell(
-    entry: IconPackEngine.PackIconEntry,
+    icon: IconPackEngine.PackIcon,
     packPkg: String,
     selected: Boolean,
     onSelect: () -> Unit
 ) {
     val context = LocalContext.current
-    var preview by remember(entry.drawableName) { mutableStateOf<Bitmap?>(null) }
+    var preview by remember(icon.drawableName) { mutableStateOf<Bitmap?>(null) }
     // 60ms debounce: cells flying past during a fling never cost a decode
-    LaunchedEffect(entry.drawableName) {
+    LaunchedEffect(icon.drawableName) {
         delay(60)
-        preview = IconPackEngine.loadIconPreviewCached(context, packPkg, entry.drawableName, 96)
+        preview = IconPackEngine.loadIconPreviewCached(context, packPkg, icon.drawableName, 96)
     }
     Column(
         Modifier.fillMaxWidth().clip(OptShapes.medium).clickable(onClick = onSelect).padding(6.dp),
@@ -484,7 +488,7 @@ private fun PickerIconCell(
             contentAlignment = Alignment.Center
         ) {
             if (preview != null) {
-                Image(preview!!.asImageBitmap(), entry.drawableName, Modifier.size(56.dp))
+                Image(preview!!.asImageBitmap(), icon.drawableName, Modifier.size(56.dp))
             }
             if (selected) {
                 Box(
@@ -498,7 +502,7 @@ private fun PickerIconCell(
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            entry.drawableName,
+            icon.drawableName,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 2,

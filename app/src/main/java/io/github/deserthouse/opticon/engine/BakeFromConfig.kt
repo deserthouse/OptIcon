@@ -90,12 +90,13 @@ private fun bakeIconPackRoute(context: Context, config: AppIconConfig, inputs: B
 
 private fun bakeAdaptiveRoute(config: AppIconConfig, inputs: BakeInputs): IconEngine.BakeResult {
     val fg = inputs.adaptiveForeground
-    return if (fg != null) {
-        val white = IconEngine.bakeAdaptiveForeground(fg, config.params.scale)
-        if (white != null) IconEngine.BakeResult(white, HitSource.ADAPTIVE, "decompose foreground")
-        else IconEngine.BakeResult(null, HitSource.AUTO_MISS, "decompose tint failed")
-    } else {
-        IconEngine.BakeResult(null, HitSource.AUTO_MISS, "not an adaptive icon")
+        ?: return IconEngine.BakeResult(null, HitSource.AUTO_MISS, "not an adaptive icon")
+    // 守卫的说明原样带出去：前景层是实心图又取不出图形时，详情页据此提示「换一个来源」
+    val baked = IconEngine.bakeAdaptiveForegroundResult(fg, config.params.scale)
+    return when {
+        baked.bitmap != null -> IconEngine.BakeResult(baked.bitmap, HitSource.ADAPTIVE, "decompose foreground")
+        baked.guard != null -> IconEngine.BakeResult(null, HitSource.AUTO_MISS, baked.guard)
+        else -> IconEngine.BakeResult(null, HitSource.AUTO_MISS, "decompose tint failed")
     }
 }
 

@@ -4,7 +4,6 @@ import io.github.deserthouse.opticon.BuildConfig
 import io.github.deserthouse.opticon.engine.StorageWriteException
 import io.github.deserthouse.opticon.util.TraceLogger
 import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -43,67 +42,6 @@ object NetworkExecutor {
             .build()
     }
 
-    // ━━━ Async fetch (OkHttp enqueue) ━━━
-
-    /**
-     * Asynchronously fetch URL content as String.
-     * Callback is called on OkHttp's thread — caller routes to main thread if needed.
-     */
-    fun fetchStringAsync(url: String, onSuccess: (String) -> Unit, onFailure: (String) -> Unit) {
-        client.newCall(
-            Request.Builder().url(url).get().build()
-        ).enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                onFailure(e.toString())
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                try {
-                    val body = response.body?.string() ?: ""
-                    onSuccess(body)
-                } catch (e: Exception) {
-                    onFailure(e.toString())
-                } finally {
-                    response.close()
-                }
-            }
-        })
-    }
-
-    /**
-     * Synchronous fetch — use only on background thread (Dispatchers.IO).
-     * Returns body string or null on failure. Optional byte-level progress
-     * callback (downloaded, total; total=-1 when server omits length).
-     */
-    fun fetchStringSync(url: String, onProgress: ((Long, Long) -> Unit)? = null): String? {
-        return try {
-            val response = client.newCall(
-                Request.Builder().url(url).get().build()
-            ).execute()
-            if (!response.isSuccessful) { response.close(); return null }
-            val body = response.body ?: run { response.close(); return null }
-            val text = if (onProgress != null) {
-                val total = body.contentLength()
-                val bos = java.io.ByteArrayOutputStream()
-                body.byteStream().use { input ->
-                    val buffer = ByteArray(8192)
-                    var read: Int
-                    var downloaded = 0L
-                    while (input.read(buffer).also { read = it } != -1) {
-                        bos.write(buffer, 0, read)
-                        downloaded += read
-                        onProgress.invoke(downloaded, total)
-                    }
-                }
-                bos.toString("UTF-8")
-            } else body.string()
-            response.close()
-            text
-        } catch (e: Exception) {
-            null
-        }
-    }
-
     /**
      * 取一个小文件（如上游的发布清单），最多 [maxBytes] 字节。同步调用，只在后台线程用。
      * 请求失败、不是 2xx、超过上限 → null。
@@ -137,6 +75,48 @@ object NetworkExecutor {
             }
         } catch (e: Exception) {
             android.util.Log.w("OptIcon/Net", "fetchBytesBounded failed $url: ${e.message}")
+            null
+        }
+    }
+
+    /** 取到的字节；[truncated] = 正文比上限长，只拿到了开头这一段。 */
+    class HeadFetch(val bytes: ByteArray, val truncated: Boolean)
+
+    /**
+     * 带上限、带进度的取字节（批 W1）：最多读 [maxBytes]，正文更长就截断并把读到的给回去——
+     * 旧版规则源的下载用它：内容要是别的格式（zip），截断了也能按开头认出来。请求失败、不是 2xx → null。
+     * 同步调用，只在后台线程用。
+     */
+    fun fetchBytesHead(url: String, maxBytes: Long, onProgress: ((Long, Long) -> Unit)? = null): HeadFetch? {
+        return try {
+            client.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    android.util.Log.w("OptIcon/Net", "fetchBytesHead HTTP ${response.code} $url")
+                    return null
+                }
+                val body = response.body ?: return null
+                val total = body.contentLength()
+                val out = java.io.ByteArrayOutputStream()
+                var truncated = false
+                body.byteStream().use { input ->
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val room = (maxBytes - out.size()).toInt()
+                        if (room <= 0) {
+                            // 读满了：多读一个字节分辨「正好到上限」和「后面还有」
+                            truncated = input.read() >= 0
+                            break
+                        }
+                        val n = input.read(buffer, 0, minOf(buffer.size, room))
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                        onProgress?.invoke(out.size().toLong(), total)
+                    }
+                }
+                HeadFetch(out.toByteArray(), truncated)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("OptIcon/Net", "fetchBytesHead failed $url: ${e.message}")
             null
         }
     }

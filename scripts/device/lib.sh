@@ -133,18 +133,31 @@ game_running() {  # 输出在跑的游戏进程名（一行）；没有则无输
   return 1
 }
 HOST_BUSY_WHY=""
-host_busy() {  # 退出码 0 = 宿主机忙，原因写进 HOST_BUSY_WHY。先看游戏进程（有就算）；再连续三次采样（间隔 10 秒）
-  local i h game              # CPU 都过高才算——别的实例开机、杀毒扫描这类瞬时尖峰不算
+# 别的会话的模拟器占多少 CPU（百分比，100 = 一个核；scripts/device/other_emu_cpu.ps1）。
+# 2026-12-01 一下午三次被测应用 ANR，主线程都卡在等渲染线程上，每次都赶上另一台无窗口模拟器占着 1.5 个核：
+# 那时总 CPU 才 30%~50%，只看总 CPU 的闸拦不住。别的模拟器忙就不跑。
+other_emu_cpu() { powershell -NoProfile -ExecutionPolicy Bypass -File "$DIR/other_emu_cpu.ps1" -Avd "$AVD_NAME" 2>/dev/null | tr -d '\r ' | head -1; }
+host_busy() {  # 退出码 0 = 宿主机忙，原因写进 HOST_BUSY_WHY。先看游戏进程（有就算）；再连续三次采样（间隔 10 秒）：
+               # CPU 都过高、或别的模拟器一直占着不少于 OTHER_EMU_MAX（默认 80，即 0.8 个核）
+  local i h game o high obusy omax   # 两项都要连续三次采样都超才算——别的实例开机、杀毒扫描这类瞬时尖峰不算
   HOST_BUSY_WHY=""
   game=$(game_running)
   if [ -n "$game" ]; then HOST_BUSY_WHY="宿主机上有游戏进程（$game）"; return 0; fi
+  omax="${OTHER_EMU_MAX:-80}"; high=0; obusy=0; h=""; o=""
   for i in 1 2 3; do
     h=$(host_load)
-    host_loaded "$h" || return 1
+    host_loaded "$h" && high=$((high + 1))
+    o=$(other_emu_cpu)
+    if [[ "$o" =~ ^[0-9]+$ ]] && [ "$o" -ge "$omax" ]; then obusy=$((obusy + 1)); else o=""; fi
     [ "$i" = "3" ] || sleep 10
   done
-  HOST_BUSY_WHY="CPU 连续三次采样都不低于 ${HOST_CPU_MAX:-60}%（最后一次 ${h%%,*}%）"
-  return 0
+  if [ "$high" -eq 3 ]; then
+    HOST_BUSY_WHY="CPU 连续三次采样都不低于 ${HOST_CPU_MAX:-60}%（最后一次 ${h%%,*}%）"; return 0
+  fi
+  if [ "$obusy" -eq 3 ]; then
+    HOST_BUSY_WHY="别的会话的模拟器连续三次采样都占着不少于 ${omax}% CPU（最后一次 ${o}%；一个核 = 100%）"; return 0
+  fi
+  return 1
 }
 
 # ── 界面 ──
@@ -210,10 +223,25 @@ ROWPY
 }
 
 # shot 名称：截图（校验不是坏文件）+ 界面树
-shot() {
-  adb -s "$S" exec-out screencap -p > "$OUT/$1.png"
-  local size; size=$(wc -c < "$OUT/$1.png")
-  [ "$size" -ge 20000 ] || { log "截图损坏（$size 字节）：$1 —— 是采集侧的问题，不是界面问题"; check "截图 $1 采集完好" false; return 3; }
+shot() {   # shot 名称：截图（校验不是坏文件）+ 界面树
+  # 小文件有两种（2026-12-02 整跑 #5 的 d6b-02-after-unlock：解锁后 15580 字节，画面还没画出来）：过渡帧或暗画面，
+  # 或者采集真坏了（几十字节、解不开）。先按「还没稳定」重拍（最多 3 次、隔 2 秒）；最后以「能不能解码」为准——
+  # 解得开的小文件是暗画面，记一笔不算坏；解不开的才是采集侧的问题
+  local i size st
+  for i in 1 2 3; do
+    adb -s "$S" exec-out screencap -p > "$OUT/$1.png"
+    size=$(wc -c < "$OUT/$1.png")
+    [ "$size" -ge 20000 ] && break
+    [ "$i" = "3" ] || sleep 2
+  done
+  size=$(wc -c < "$OUT/$1.png")
+  python "$DIR/pngstat.py" "$OUT/$1.png" >/dev/null 2>&1; st=$?
+  if [ "$size" -lt 20000 ]; then
+    if [ "$st" -eq 2 ]; then
+      log "截图损坏（$size 字节）：$1 —— 是采集侧的问题，不是界面问题"; check "截图 $1 采集完好" false; return 3
+    fi
+    [ "$i" = "1" ] || note "截图 $1" "重拍了 $i 次仍是小文件（$size 字节）——画面本身是暗的，不是采集坏了"
+  fi
   dump && cp "$OUT/_ui.xml" "$OUT/$1.xml"   # 界面树在截图之后现取，两者对应同一画面
 }
 # shot_dialog 名称：截对话框，并等到它的底板不透明为止（切换深色模式、旋转之后系统有过渡动画，
@@ -400,12 +428,22 @@ PY
 }
 app_launch() {  # 冷启动并回到首页；顺带确认设备能接收点击
   [ "$DEVICE_DEAD" = "0" ] || return 1
-  app_stop; as monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
-  if ! wait_node "Settings" 0 30 >/dev/null; then
+  local try
+  for try in 1 2; do
+    app_stop; as monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+    wait_node "Settings" 0 30 >/dev/null && break
     log "应用首页没有就绪；屏幕上：$(screen_texts)"
+    # 模拟器的渲染管线会卡住（见 anrclass.py）：应用要么被系统判「没有响应」、对话框盖在屏幕上，要么首页迟迟
+    # 不出现、屏幕停在桌面（整跑 #4 的 d19：79 秒没出来，没有 ANR 记录；单独复现 5 秒就出来）。都不是场景能处理的——
+    # 点掉对话框、重启一次应用再等。只重启一次：再不起就当真不起，留给调用方记失败（2026-12-02）
+    if [ "$try" = 1 ] && device_ready 5; then
+      dump; tap_node "Wait" >/dev/null 2>&1
+      LAUNCH_RESTARTS=$((LAUNCH_RESTARTS + 1)); note "应用首页 30 秒内没有就绪，重启了一次" "$(screen_texts | cut -c1-120)"
+      continue
+    fi
     device_ready 5 && return 1   # 设备是好的，只是应用没起来：留给调用方记失败
     DEVICE_DEAD=1; device_diag "app-not-ready"; return 1
-  fi
+  done
   device_ready 30 || { DEVICE_DEAD=1; device_diag "device-not-ready"; return 1; }
 }
 open_settings() {  # 设置页顶部（未滚动）。点了没进去就再点一次（最多两次）。
@@ -464,7 +502,8 @@ shared_flag()   { as cat "$SHARED/$1" 2>/dev/null | tr -d '\r'; }
 picp_hash()     { su_ "cd $P/files/picp/icons 2>/dev/null && sha256sum * | sha256sum" | tr -d '\r' | cut -c1-64; }
 picp_ls()       { su_ "ls -la $P/files/picp/" | tr -d '\r'; }
 picp_residue()  { picp_ls | grep -q "staging\|\.zip"; }
-hook_logs()     { adb -s "$S" logcat -d -s OptIcon/NotifHook:V OptIcon/HookLibSync:V OptIcon/SettingsVM:V OptIcon/AnipSync:V OptIcon/PicpEngine:V OptIcon/IconLibEngine:V OptIcon/AppListVM:V OptIcon/E2E:V OptIcon/Net:V 2>/dev/null | tr -d '\r'; }
+# OptIcon/Subscription（同步入口：批 W1 的格式修复日志）、OptIcon/RecipeRebake（批 W3 的重做）也在里面
+hook_logs()     { adb -s "$S" logcat -d -s OptIcon/NotifHook:V OptIcon/HookLibSync:V OptIcon/SettingsVM:V OptIcon/AnipSync:V OptIcon/PicpEngine:V OptIcon/IconLibEngine:V OptIcon/AppListVM:V OptIcon/E2E:V OptIcon/Net:V OptIcon/Subscription:V OptIcon/RecipeRebake:V 2>/dev/null | tr -d '\r'; }
 hook_has()      { hook_logs | grep -q -- "$1"; }
 wait_hook() {   # wait_hook 词 [超时秒]：等日志出现某词
   local left=$(( ${2:-90} )); while [ "$left" -gt 0 ]; do hook_has "$1" && return 0; sleep 3; left=$((left-3)); done; return 1
@@ -482,15 +521,49 @@ clear_notifications() {
   as cmd statusbar collapse
 }
 
-# ── 崩溃总闸 ──
-# 概率性的崩溃靠单个场景的断言抓不住：清日志之前先把崩溃缓冲区留底，报告末尾统一查一次
+# ── 崩溃与 ANR 总闸 ──
+# 概率性的崩溃靠单个场景的断言抓不住：清日志之前先把崩溃缓冲区留底，报告末尾统一查一次。
+# ANR（「isn't responding」）同理：它不进崩溃缓冲区，记在 events 里（am_anr，带包名）；2026-12-01 d23 第一跑时
+# 界面上盖着系统的「OptIcon isn't responding」，检查点全红却看不出原因——现在同样留底、末尾统一查
+# 这几条都带时限（2026-12-01 晚：实例在收尾途中被外部关掉，report 里的 logcat -d 没有时限，整条链挂在上面——
+# 没了设备的 adb 调用不一定立刻报错）
 clear_logs() {
-  adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r' >> "$OUT/crashes.log"
-  adb -s "$S" logcat -c -b all
+    timeout 30 adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r' >> "$OUT/crashes.log"
+    timeout 30 adb -s "$S" logcat -d -b events 2>/dev/null | tr -d '\r' | grep -- "am_anr" >> "$OUT/anrs.log"
+    timeout 30 adb -s "$S" logcat -c -b all
 }
-keep_crashes()  { adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r' >> "$OUT/crashes.log"; }
+keep_crashes()  { timeout 30 adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r' >> "$OUT/crashes.log"; }
 crash_of() {     # crash_of 包名：运行期间这个进程崩过
-  { adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r'; cat "$OUT/crashes.log" 2>/dev/null; } | grep -q "Process: $1,"
+    { timeout 30 adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r'; cat "$OUT/crashes.log" 2>/dev/null; } | grep -q "Process: $1,"
+}
+anr_of() {       # anr_of 包名：运行期间这个进程被系统判过「没有响应」
+    { timeout 30 adb -s "$S" logcat -d -b events 2>/dev/null | tr -d '\r'; cat "$OUT/anrs.log" 2>/dev/null; } | grep -- "am_anr" | grep -q ",$1,"
+}
+# ANR 的分类（2026-12-02）：这台模拟器的渲染管线会卡住——2026-12-01 一天五次，其中四次的主线程栈里没有一帧应用代码
+# （nCreateProxy 卡在 ActivityThread.handleResumeActivity → WindowManagerGlobal.addView，这时 Compose 还没开始组合；
+# 另两次是 nSyncAndDrawFrame / nSetStopped，在等渲染线程）。这种不是应用的 ANR。报告末尾把运行期间新出的 traces
+# 拉下来，按 main 线程最里侧的帧分类（anrclass.py）：栈里有应用代码的、或分不了类的才算应用的 ANR；只在渲染层里的
+# 记成环境卡顿，写进备注。
+LAUNCH_RESTARTS=0   # 应用首页 30 秒内没就绪、重启了一次应用的次数（报告末尾记一笔）
+anr_traces_snapshot() { su_ "ls /data/anr 2>/dev/null" | tr -d '\r' | sort > "$OUT/anr-before.txt"; }
+anr_pull_traces() {   # 运行期间新出的 traces → $OUT/anr/（每份带时限，最多 20 份）；文件清单在 $OUT/anr-new.txt
+  local d="$OUT/anr" f n=0
+  mkdir -p "$d"
+  { su_ "ls /data/anr 2>/dev/null" | tr -d '\r' | sort; } | comm -23 - "$OUT/anr-before.txt" > "$OUT/anr-new.txt"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    n=$((n + 1)); [ "$n" -le 20 ] || break
+    MSYS_NO_PATHCONV=1 timeout 30 adb -s "$S" exec-out "su -c 'cat /data/anr/$f'" > "$d/$f" 2>/dev/null
+    [ -s "$d/$f" ] || rm -f "$d/$f"
+  done < "$OUT/anr-new.txt"
+}
+anr_verdict_app() {  # 退出码 0 = 运行期间有应用自身代码造成的 ANR（或分不了类的）；分类结果写在 $OUT/anr-class.txt
+  [ -s "$OUT/anr-new.txt" ] || return 1
+  local rc=0
+  python "$DIR/anrclass.py" "$OUT/anr" "$PKG" > "$OUT/anr-class.txt" 2>&1 || rc=$?
+  # anrclass.py 的退出码：有 app / unknown → 1，只有 render 或什么都没有 → 0；别的（脚本自己出错）也按「有」处理，宁可误报。
+  # 2026-12-02 整跑 #6：这里第一版把两个方向写反了——分类是 render，总闸却判红
+  [ "$rc" -ne 0 ]
 }
 
 # ── hook 本地规则缓存（系统界面进程自己的 cacheDir） ──
@@ -552,7 +625,8 @@ rule_sync() {
 }
 # rule_wait [超时秒] → 状态行（出现结论词时）；超时时也输出当时的状态行，但退出码非零
 # 结论词要跟得上产品文案：漏了一个，那种结局就要空等到超时才判失败（2026-11-28 盲审 BU-11f：漏了「存储空间不足」）
-rule_wait() { wait_status "$RS_TY" "ANIP synced|up to date|failed|unavailable|Invalid data|did not finish|Not enough storage space" "${1:-300}"; }
+# 「actually a PICP」是批 W1 的格式修复：源的内容认出来是 PICP 整库包、登记已改、让用户去应用图标源里同步
+rule_wait() { wait_status "$RS_TY" "ANIP synced|up to date|failed|unavailable|Invalid data|did not finish|Not enough storage space|actually a PICP" "${1:-300}"; }
 
 # plant_mirror 快照里的PNG：把它作为 com.android.shell 的共享镜像（经应用真实的写入链路，应用才删得掉）
 plant_mirror() {

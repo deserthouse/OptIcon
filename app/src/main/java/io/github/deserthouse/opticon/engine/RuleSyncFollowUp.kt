@@ -26,6 +26,16 @@ internal object RuleSyncFollowUp {
     fun shouldIngestLegacyRules(routedFormat: SourceFormat): Boolean =
         routedFormat == SourceFormat.LEGACY_JSON
 
+    /**
+     * 同步收尾该按哪个格式判断：同步实际走的那个（[SyncResult.usedFormat]），没有才退回发起前算好的那个。
+     *
+     * 批 W1 的格式修复会在同步中途改掉登记的格式、按新格式把同步做完：登记成「旧版 JSON」的源其实是 ANIP 资源包时，
+     * 发起前算的是 LEGACY_JSON、实际走的是 ANIP_BUNDLE。收尾要是还按发起前的算，盘上残留的旧版规则文件就会把
+     * 刚同步好的规则库覆盖回去（盲审 W-1，2026-12-01）。这个判断单独拿出来，是为了能在 JVM 里测到这条接缝。
+     */
+    fun followUpFormat(routedBefore: SourceFormat, usedBySync: SourceFormat?): SourceFormat =
+        usedBySync ?: routedBefore
+
     /** 从磁盘加载规则库时走哪条路。 */
     enum class Load {
         /** 导入旧版 base64 规则文件。 */

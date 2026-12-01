@@ -69,6 +69,12 @@ class MainActivity : ComponentActivity() {
             } catch (e: Exception) {
                 TraceLogger.w("OptIcon/Main", "asset sweep: ${e.message}")
             }
+            // 批 W3：烘焙配方升级后，把仍按旧配方做的自适应 / PICP 图标重做一遍（分批、与保存互斥）
+            try {
+                io.github.deserthouse.opticon.engine.RecipeRebake.runOnStartup(applicationContext)
+            } catch (e: Exception) {
+                TraceLogger.w("OptIcon/Main", "recipe rebake: ${e.message}")
+            }
         }.start()
         TraceLogger.init(applicationContext, if (PreferenceManager.isVerboseLogging()) TraceLogger.DEBUG else TraceLogger.INFO)
         // Calibrate the theme switch from storage before the first frame so a

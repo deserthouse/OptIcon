@@ -1,6 +1,8 @@
 package io.github.deserthouse.opticon
 
+import io.github.deserthouse.opticon.engine.IconPackEngine.PackIcon
 import io.github.deserthouse.opticon.engine.IconPackEngine.PackIconEntry
+import io.github.deserthouse.opticon.engine.IconPackEngine.aggregatePackIcons
 import io.github.deserthouse.opticon.engine.IconPackEngine.sortPackIcons
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -10,11 +12,12 @@ class SortPackIconsTest {
     private val targetPkg = "com.google.android.deskclock"
     private val appLabel = "Clock"
 
+    // 每个图标只被一个 component 引用（批 W4 之后排序的输入是按图标聚合过的）
     private fun e(drawable: String, pkg: String? = null) =
-        PackIconEntry("ComponentInfo{$pkg/...}", pkg, drawable)
+        aggregatePackIcons(listOf(PackIconEntry("ComponentInfo{$pkg/...}", pkg, drawable))).single()
 
     private fun entries(vararg drawables: String) = drawables.map { e(it) }
-    private fun names(l: List<PackIconEntry>) = l.map { it.drawableName }
+    private fun names(l: List<PackIcon>) = l.map { it.drawableName }
 
     @Test
     fun `no query - component match first then hint then alphabetical`() {

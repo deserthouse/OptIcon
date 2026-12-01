@@ -57,12 +57,24 @@ internal object PicpLibrary {
             legacyRoot.delete()
         }
 
-        readList(File(icons, INDEX_FILE))?.let { return Loaded(it, IndexSource.INNER) }
-        readList(legacyRoot)?.let { return Loaded(it, IndexSource.LEGACY_ROOT) }
+        // 目录内的索引是唯一事实源（随图标目录同进同出）。空文件不算：有效图标还在时以目录清单为准
+        // （对抗自查 F-5，2026-12-01）
+        readList(File(icons, INDEX_FILE))?.takeIf { it.isNotEmpty() }?.let { return Loaded(it, IndexSource.INNER) }
+        // 图标目录都不在：没有库。根部的旧索引说有多少都不算——取图的地方就是图标目录
         val names = icons.list() ?: return Loaded(emptySet(), IndexSource.NONE)
-        val fromListing = names.filter { it.endsWith(".png") }
+        // 按目录清单算库的时候只认非空的 PNG：写到一半失败留下的是 0 字节的文件，那不是一个图标
+        val fromListing = names.filter { it.endsWith(".png") && File(icons, it).length() > 0L }
             .map { it.removeSuffix(".png") }
             .toSet()
+        val fromLegacy = readList(legacyRoot)
+        if (fromLegacy != null) {
+            // 根部的旧索引（0.19.6-beta 留下的）：只认目录里确实有图的包——空的旧索引不是「库里一个包都没有」的证据
+            // （2026-12-01 设备实证：索引 0 字节、1964 张图在），索引里有、盘上却没图的包也不算
+            val present = fromLegacy intersect fromListing
+            if (present.isNotEmpty() || fromListing.isEmpty()) {
+                return Loaded(present, IndexSource.LEGACY_ROOT)
+            }
+        }
         return Loaded(fromListing, IndexSource.DIRECTORY_LISTING)
     }
 

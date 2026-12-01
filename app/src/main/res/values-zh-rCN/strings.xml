@@ -63,7 +63,6 @@
     <string name="dynamic_color_desc">跟随系统壁纸配色（Material You）；关闭则使用品牌配色</string>
     <string name="language_desc">应用内的显示语言（Android 13+）</string>
     <string name="language_system">跟随系统</string>
-<string name="predictive_back">预测性返回手势动画</string>
     <string name="about_section">关于</string>
     <string name="repo_link_label">项目地址</string>
     <string name="about_description">LSPosed API 102 \u00b7 Android 12+ 通知图标优化器</string>
@@ -121,7 +120,7 @@
     <string name="icon_pack_search_hint">搜索图标或应用名</string>
     <string name="select_icon_pack_hint">请选择一个图标包</string>
     <string name="select_icon_pack">选择图标包</string>
-    <string name="icons_available">个图标可用</string>
+    <string name="pack_icons_count">%1$s 个图标 · %2$d 条映射</string>
     <string name="strategy_asset_b_label">应用自适应图标分层拆解</string>
     <string name="strategy_asset_b_foreground">前景层 (Logo)</string>
     <string name="strategy_asset_b_background">背景层 (底色)</string>
@@ -142,7 +141,7 @@
     <string name="app_load_failed">无法加载该应用</string>
     <string name="sync_picp_retrying">正在重试下载…</string>
     <string name="sync_picp_extracting">正在提取图标…</string>
-    <string name="sync_picp_extracted">已同步 %1$d 个图标包</string>
+    <string name="sync_picp_extracted">已解压 %1$d 个图标</string>
     <string name="picp_fail_download">PICP 压缩包下载失败</string>
     <!-- 修复批 X-22：进程级同步互斥，第二次发起得到的口径 -->
     <string name="sync_busy">已有同步正在进行，请等它结束</string>
@@ -156,7 +155,7 @@
     <string name="picp_fail_cancelled">PICP 同步已取消——已保留现有图标库</string>
     <string name="picp_fail_too_large">同步源超出大小上限——已保留现有图标库</string>
     <string name="preview_source_tag">来源：%1$s</string>
-    <string name="preview_missing_hint">打开上方开关并选择来源以预览</string>
+    <string name="preview_missing_hint">选择来源后在这里预览</string>
     <string name="preview_rejected_hint">无法生成此素材——请更换来源</string>
     <string name="locale_apply_failed">语言切换失败</string>
     <string name="no_icons_in_pack">该图标包内没有可用图标</string>
@@ -186,7 +185,7 @@
 
     <string name="algo_auto_alpha_note">该图自带透明边距：自动沿 alpha 轮廓白化，无需净化度阈值。</string>
     <string name="show_tuning_title">显示微调选项</string>
-    <string name="show_tuning_desc">关 = 三级策略全自动；开 = 策略卡内显示专家滑杆</string>
+    <string name="show_tuning_desc">关 = 所有应用按默认参数处理；开 = 应用详情页里显示缩放、算法参数等高级滑杆</string>
     <string name="save_blocked_guard">该图片来源无法提取出规范图形——请换一张图片（如纯色底图标）再试。</string>
     <string name="save_failed">保存失败，请重试；若持续失败请检查存储权限。</string>
     <string name="save_partial_newer_draft">已保存上一版本；您的新改动尚未保存。</string>
@@ -218,8 +217,7 @@
     <string name="ania_section_title">通知图标订阅源</string>
     <string name="picp_section_title">应用图标订阅源</string>
     <string name="source_ania_raw">Android 通知图标项目（ANIP，原 AndroidNotifyIconAdapt）</string>
-    <string name="source_ania_raw_desc">由 BetterAndroid 社区维护（发起人：fankes）的标准化单色通知图标资源。
-https://github.com/BetterAndroid/android-notification-icon-project</string>
+    <string name="source_ania_raw_desc">由 BetterAndroid 社区维护（发起人：fankes）的标准化单色通知图标资源。\nhttps://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="source_picp_github">完美图标补全计划（官方源）</string>
     <string name="source_picp_github_desc">由 pzcn 及社区维护的完美图标补全计划，为海量应用提供高质量的自适应图标资源。\nhttps://github.com/pzcn/Perfect-Icons-Completion-Project</string>
     <string name="add_source_title">添加订阅源</string>
@@ -230,6 +228,9 @@ https://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="source_url_label">URL</string>
     <string name="source_description_label">描述</string>
     <string name="source_url_placeholder">https://example.com/</string>
+    <string name="source_url_error_whitespace">地址里不能有空格</string>
+    <string name="source_url_error_not_https">地址必须以 https:// 开头</string>
+    <string name="source_url_error_no_host">https:// 后面缺少主机名</string>
     <string name="add_btn">添加</string>
     <string name="cancel_btn">取消</string>
     <string name="save_btn">保存</string>
@@ -243,6 +244,16 @@ https://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="cd_sync">同步订阅源</string>
     <string name="cd_edit_source">编辑订阅源</string>
     <string name="cd_more_options">更多选项</string>
+    <string name="source_project_page">项目主页</string>
+    <string name="material_cat_communication">通讯</string>
+    <string name="material_cat_social">社交</string>
+    <string name="material_cat_tools">工具</string>
+    <string name="material_cat_gaming">游戏</string>
+    <string name="material_cat_media">媒体</string>
+    <string name="material_cat_system">系统</string>
+    <string name="material_cat_shopping">购物</string>
+    <string name="material_cat_travel">旅行</string>
+    <string name="material_cat_other">其他</string>
     <string name="cd_delete_source">删除订阅源</string>
     <string name="cd_open_link">打开订阅源链接</string>
     <!-- 批 SYNC V3：订阅源数据格式（添加时必选，不做推断） -->
@@ -275,7 +286,6 @@ https://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="hero_checking_subtitle">正在与 hook 通信，请稍候…</string>
     <string name="root_status_checking">正在检测 su 权限…</string>
     <string name="about_slogan">——让每一个通知图标都符合原生规范。</string>
-    <string name="predictive_back_desc_legacy">遗憾地，此系统版本不支持手势预览（需 Android 13+）。</string>
     <string name="empty_no_apps_title">没有找到应用</string>
     <string name="empty_visibility_title">应用列表被系统拦截</string>
     <string name="empty_visibility_body">系统只暴露了极少数应用。请在系统设置中允许 OptIcon「获取应用列表」（MIUI/HyperOS：应用信息 → 权限 → 获取应用列表），然后刷新。</string>
@@ -308,6 +318,7 @@ https://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="sync_no_source">未选择订阅源</string>
     <string name="sync_invalid_data">订阅源数据无效</string>
     <string name="sync_storage_full">存储空间不足——清理出空间后再同步</string>
+    <string name="sync_source_is_picp">该源实际是 PICP 整库包，已改好格式，请到应用图标源里同步</string>
     <string name="sync_download_failed">下载失败，请检查网络或更换订阅源</string>
     <string name="sync_anip_done">ANIP 已同步 %1$d 个规则图标</string>
     <string name="sync_anip_uptodate">已是最新（%1$d 个图标）</string>
@@ -316,8 +327,7 @@ https://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="sync_anip_done_incomplete">规则库已同步，但发布到通知栏没有完成——请再同步一次</string>
     <string name="sync_picp_streaming">正在流式下载 PICP…</string>
     <string name="sync_picp_bytes">下载中 %1$s</string>
-    <string name="sync_picp_icons">正在下载图标 %1$d/%2$d</string>
-    <string name="sync_picp_done">已同步 %1$d 个包，缓存 %2$d 个图标</string>
+    <string name="sync_picp_done">图标库已同步：%1$d 个图标，已安装应用里能用上 %2$d 个</string>
     <string name="sync_failed">同步失败</string>
     <string name="sync_write_failed">设置写入失败，存储不可用</string>
     <string name="force_mono_unknown">状态未知——点按开关可重写</string>
@@ -330,10 +340,6 @@ https://github.com/BetterAndroid/android-notification-icon-project</string>
     <string name="pill_picp">PICP 重绘</string>
     <string name="pill_adaptive">自适应</string>
     <string name="pill_noncompliant">不符合规范</string>
-    <string name="enabled_label">已启用</string>
-    <string name="predictive_back_desc">原生返回手势预览，始终启用（Android 13+ 系统生效）——为什么要关？</string>
-    <string name="predictive_back_dialog_title">预测性返回手势</string>
-    <string name="predictive_back_dialog_text">Android 13+ 上预览由系统自身渲染，不存在可暴露的开关；强行关闭需要侵入系统行为，这不是本模块会做的事。</string>
     <string name="unsaved_title">有未保存的修改</string>
     <string name="unsaved_body">你修改了该应用的图标设置但尚未保存，离开前要保存吗？</string>
     <string name="unsaved_save">保存并离开</string>
