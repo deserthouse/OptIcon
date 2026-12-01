@@ -407,7 +407,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         val sourceUrl = PreferenceManager.getSourceUrl(_activeAniaSource.value)
         // V3 (batch SYNC): route by the source's declared format, not url prefix
         val sourceFormat = PreferenceManager.getSourceFormat(_activeAniaSource.value)
-        // 同步实际会走的格式。收尾时「旧版规则文件要不要导入」用的是同一个判断（X-21）
+        // 同步预计会走的格式。收尾时「旧版规则文件要不要导入」用的是同一个判断（X-21）；批 W1 之后同步中途可能
+        // 改掉登记的格式，收尾以 SyncResult.usedFormat 为准（见 followUpFormat）
         val routedFormat = SubscriptionManager.resolveFormat(sourceFormat, sourceUrl ?: "")
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
@@ -439,7 +440,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                             // 中途被杀、镜像时写失败）——先核实，缺了就补发（盲审 BU-02）。
                             // 「…发布到通知栏没有完成——请再同步一次」这条恢复路径靠的就是它。
                             val published = try {
-                                ruleSyncFinisher(ctx, routedFormat).repairIfNeeded()
+                                ruleSyncFinisher(ctx, followUpFormat(routedFormat, r)).repairIfNeeded()
                             } catch (t: Throwable) {
                                 TraceLogger.w(TAG, "rule sync follow-up crashed: $t")
                                 false
@@ -457,7 +458,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                             // （镜像、撤销清理、版本戳）出异常不能报成「同步失败」。状态行也等收尾
                             // 结束再写——此前状态行先说「已同步」，同步指示却还要转好几秒。
                             val followUpOk = try {
-                                finishRuleSync(ctx, routedFormat, r.revokedPackages)
+                                val followFormat = followUpFormat(routedFormat, r)
+                                finishRuleSync(ctx, followFormat, r.revokedPackages)
                             } catch (t: Throwable) {
                                 TraceLogger.w(TAG, "rule sync follow-up crashed: $t")
                                 false
@@ -490,6 +492,16 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
      */
     private fun finishRuleSync(ctx: Context, routedFormat: io.github.deserthouse.opticon.domain.SourceFormat, revoked: List<String>): Boolean =
         ruleSyncFinisher(ctx, routedFormat).finish(revoked)
+
+    /**
+     * 同步收尾按哪个格式判断。发起前算的那个（[syncAnia] 里的 routedFormat）在批 W1 之后可能过期：源的内容与登记
+     * 不符时，同步会中途改掉登记的格式、按新格式做完。以同步实际走的格式为准（[SubscriptionManager.SyncResult.usedFormat]）。
+     */
+    private fun followUpFormat(
+        routedBefore: io.github.deserthouse.opticon.domain.SourceFormat,
+        result: SubscriptionManager.SyncResult
+    ): io.github.deserthouse.opticon.domain.SourceFormat =
+        io.github.deserthouse.opticon.engine.RuleSyncFollowUp.followUpFormat(routedBefore, result.usedFormat)
 
     /** 同步收尾的执行者（在同步线程上用）。镜像是否齐全以共享目录里的实际文件为准。 */
     private fun ruleSyncFinisher(ctx: Context, routedFormat: io.github.deserthouse.opticon.domain.SourceFormat): io.github.deserthouse.opticon.engine.RuleSyncFinisher {

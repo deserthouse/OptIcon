@@ -139,6 +139,7 @@ class SourceFormatRepairTest {
         assertEquals(listOf(Triple(id, SourceFormat.LEGACY_JSON, SourceFormat.PICP_ZIPBALL)), registry.repairs)
         assertEquals(SourceFormat.PICP_ZIPBALL, registry.format(id))
         assertTrue("no archive download for a PICP bundle", access.downloads.isEmpty())
+        assertNull("nothing was synced here", r.usedFormat)
     }
 
     @Test
@@ -163,6 +164,8 @@ class SourceFormatRepairTest {
         assertEquals(listOf(Triple(id, SourceFormat.LEGACY_JSON, SourceFormat.ANIP_BUNDLE)), registry.repairs)
         assertEquals(SourceFormat.ANIP_BUNDLE, registry.format(id))
         assertEquals(listOf(anipUrl), access.downloads)   // 修复之后按新格式下了一次归档
+        // 收尾按同步实际走的格式（盲审 W-1）：发起前算的是 LEGACY_JSON，照它收尾会把旧版规则文件导进去
+        assertEquals(SourceFormat.ANIP_BUNDLE, r.usedFormat)
     }
 
     @Test
@@ -228,6 +231,7 @@ class SourceFormatRepairTest {
         assertTrue(r.success)
         assertEquals(2, r.iconCount)
         assertTrue(registry.repairs.isEmpty())
+        assertEquals(SourceFormat.ANIP_BUNDLE, r.usedFormat)
     }
 
     @Test

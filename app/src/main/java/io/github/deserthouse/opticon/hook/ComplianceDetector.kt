@@ -114,10 +114,16 @@ object ComplianceDetector {
             val out = java.io.ByteArrayOutputStream()
             if (!bmp.compress(Bitmap.CompressFormat.PNG, 100, out)) return
             val bytes = out.toByteArray()
-            archivedFingerprint[pkg] = fingerprint
-            if (f.exists() && f.length() == bytes.size.toLong()) return
+            if (f.exists() && f.length() == bytes.size.toLong()) {
+                // 已经是这一张（长度相同）：记下指纹，同一张图下次不再压 PNG
+                archivedFingerprint[pkg] = fingerprint
+                return
+            }
             dir.mkdirs()
             f.writeBytes(bytes)
+            // 写成功之后才记指纹（盲审 W-2）：写失败（磁盘满、权限被收回）时下一次还会再试，
+            // 否则同一张图在这个进程里永远不再归档，应用换了图标之后归档停在旧图上
+            archivedFingerprint[pkg] = fingerprint
         } catch (_: Exception) {
         }
     }

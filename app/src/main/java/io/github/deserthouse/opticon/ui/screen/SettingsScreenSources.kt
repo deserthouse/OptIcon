@@ -430,7 +430,7 @@ internal fun SourceSection(
                 // 批 W8（2026-11-30 审查）：内置源的介绍与项目主页收进「⋮」菜单——那两三行是读一次就够的
                 // 静态说明，常驻在列表里把「当前源 / 最近同步 / 要处理的问题」挤到下面。自定义源照旧显示。
                 val builtin = PreferenceManager.isBuiltinSource(source.id)
-                val builtinLink = if (builtin) descriptionLink(getSourceDescription(source)) else null
+                val builtinLink = if (builtin) descriptionLink(getSourceDescription(source), findInline = true) else null
                 Row(Modifier.fillMaxWidth()
                     .selectable(selected = activeId == source.id, role = Role.RadioButton) { onSelect(source.id) }
                     .padding(vertical = 6.dp, horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {

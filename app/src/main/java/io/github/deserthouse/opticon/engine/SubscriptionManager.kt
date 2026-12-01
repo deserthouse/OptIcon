@@ -100,7 +100,13 @@ object SubscriptionManager {
         /** 上游这个版本的发布时间（毫秒时间戳）；没有版本可报时为 0。 */
         val versionTime: Long = 0L,
         /** 源登记的格式与内容不符，已经改好（批 W1）。非空时 [errorMessage] 是给用户的说明，不是失败。 */
-        val formatRepaired: SourceFormat? = null
+        val formatRepaired: SourceFormat? = null,
+        /**
+         * 这次同步实际走的格式（成功时有值）。批 W1 的修复会在同步中途把登记的格式改掉、按新格式把同步做完——
+         * 调用方发起前算好的那个格式这时已经过期：收尾「旧版规则文件要不要导入」必须按这个来，否则刚同步好的
+         * 规则库会被盘上残留的旧版规则文件就地覆盖回去（盲审 W-1，2026-12-01）。
+         */
+        val usedFormat: SourceFormat? = null
     )
 
     /** Pre-V3 url-prefix heuristic, kept ONLY as the fallback for legacy
@@ -234,14 +240,15 @@ object SubscriptionManager {
                     iconCount = outcome.count,
                     // 官方通道说上游没有新版本时快照没动：镜像与撤销清理不必重做。
                     // 调用方收到 wasChanged = false 仍会核实共享目录里的镜像还齐不齐（见 RuleSyncFinisher.repairIfNeeded）。
-                    wasChanged = !outcome.unchanged,
-                    revokedPackages = outcome.revokedPackages,
-                    tag = outcome.tag,
-                    versionTime = outcome.versionTime
-                )
+                wasChanged = !outcome.unchanged,
+                revokedPackages = outcome.revokedPackages,
+                tag = outcome.tag,
+                versionTime = outcome.versionTime,
+                usedFormat = SourceFormat.ANIP_BUNDLE
             )
-            return
-        }
+        )
+        return
+    }
 
         if (format == SourceFormat.PICP_ZIPBALL) {
             // A PICP payload has no place in the ANIA sync flow — the V3
@@ -290,13 +297,13 @@ object SubscriptionManager {
         }
 
         if (!needsApply(context, json)) {
-            onResult(SyncResult(true, iconCount = iconCount, wasChanged = false))
+            onResult(SyncResult(true, iconCount = iconCount, wasChanged = false, usedFormat = format))
             return
         }
 
         onProgress?.invoke(context.txt(R.string.sync_saving, iconCount))
         saveRules(context, json, iconCount)
-        onResult(SyncResult(true, iconCount = iconCount, wasChanged = true))
+        onResult(SyncResult(true, iconCount = iconCount, wasChanged = true, usedFormat = format))
     }
 
     /** 下载归档时顺手识别内容（批 W1）。只包 fetchToFile——清单那一步不认。 */
