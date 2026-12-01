@@ -559,7 +559,11 @@ anr_pull_traces() {   # 运行期间新出的 traces → $OUT/anr/（每份带�
 }
 anr_verdict_app() {  # 退出码 0 = 运行期间有应用自身代码造成的 ANR（或分不了类的）；分类结果写在 $OUT/anr-class.txt
   [ -s "$OUT/anr-new.txt" ] || return 1
-  python "$DIR/anrclass.py" "$OUT/anr" "$PKG" > "$OUT/anr-class.txt" 2>&1
+  local rc=0
+  python "$DIR/anrclass.py" "$OUT/anr" "$PKG" > "$OUT/anr-class.txt" 2>&1 || rc=$?
+  # anrclass.py 的退出码：有 app / unknown → 1，只有 render 或什么都没有 → 0；别的（脚本自己出错）也按「有」处理，宁可误报。
+  # 2026-12-02 整跑 #6：这里第一版把两个方向写反了——分类是 render，总闸却判红
+  [ "$rc" -ne 0 ]
 }
 
 # ── hook 本地规则缓存（系统界面进程自己的 cacheDir） ──

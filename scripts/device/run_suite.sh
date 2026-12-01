@@ -1245,6 +1245,9 @@ d22() {  # 文案与首页（批 W6 / W8）：首页计数、未改动应用的�
   dump
   check "D22 设置页上有「Notification Style」分区标题" node_xy "Notification Style"
   check "D22 这台设备（Android 16）上没有「Notification area icons」这一行" no_node "Notification area icons"
+  # 「强制单色」的卡片多半还在屏幕下沿之外（标题刚滚进来时它还没进来——整跑 #6 这里找了一下没找到）：先滚进屏幕再找
+  scroll_to_node "Force monochrome (experimental)" || { check "D22 「强制单色」的卡片还在分区标题之下" false; return; }
+  dump
   check "D22 「强制单色」的卡片还在分区标题之下" node_xy "Force monochrome (experimental)"
   open_settings || { check "D22 再次打开设置页" false; return; }
   scroll_to_node "Show fine-tune options" || { check "D22 设置页上有「Show fine-tune options」" false; return; }
@@ -1424,7 +1427,6 @@ restore() {
   su_ "rm -f $HOOK_CACHE/$D5_PLAIN.png $HOOK_CACHE/$D5_CUSTOM.png"   # 以防场景中途失败
   su_ "rmdir /data/user/0/com.android.systemui/cache/opticon_hook_icons 2>/dev/null"   # 早期版本误建在普通存储下的空目录
   su_ "rm -f $P/files/fankes_cache/$D5_PLAIN.png $P/files/fankes_cache/$D5_CUSTOM.png /data/local/tmp/opticon-prefs.xml /data/local/tmp/suite-src.png /data/local/tmp/opticon-suite-picp.tar $P/files/baked/suite-src.png $P/files/baked/suite-plant.png $P/files/baked/$D5_PLAIN.png $P/files/baked/$D5_CUSTOM.png"
-  w_cleanup   # 批 W 的场景中途失败时留下的烘焙产物、镜像与临时文件
   w_cleanup   # 批 W 的场景中途失败时留下的烘焙产物、镜像与临时文件
   su_ "rm -f $P/files/icon_rules.json"   # d17 放的旧版规则文件（场景收尾没走到时）
   check "还原：临时文件已清除" not su_ "test -e /data/local/tmp/opticon-prefs.xml -o -e /data/local/tmp/suite-src.png -o -e /data/local/tmp/opticon-suite-picp.tar -o -e $P/files/baked/suite-plant.png"
