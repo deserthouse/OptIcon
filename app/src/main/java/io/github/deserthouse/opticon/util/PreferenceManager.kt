@@ -407,8 +407,9 @@ object PreferenceManager {
     }
 
     // ━━━ Shade row icon mode (Android 17+ dropdown area) ━━━
-    // "app" = force app icon (AOSP default) · "notif" = force small icon ·
-    // "pref" = respect the app's own preferSmallIcon extra.
+    // "app" = app icon wherever the app has one (the system's decision, plus
+    // apps that declare preferSmallIcon) · "notif" = small icon everywhere ·
+    // "pref" = the system's decision, always. See ShadeIconDecision.
     // Mirrored to the shared dir so the SystemUI hook can read it.
 
     fun getShadeAppIconMode(): String =

@@ -38,7 +38,7 @@
     <string name="notif_style_section">通知图标样式</string>
             <string name="shade_icon_title">下拉通知区域图标</string>
     <string name="shade_mode_app">应用图标</string>
-    <string name="shade_mode_app_desc">显示应用自身的图标（系统原始行为）</string>
+    <string name="shade_mode_app_desc">显示应用自身的图标；没有桌面入口的系统应用仍显示通知图标</string>
     <string name="shade_mode_notif">通知图标</string>
     <string name="shade_mode_notif_desc">显示通知自带的图标</string>
     <string name="shade_mode_pref">跟随应用偏好</string>
