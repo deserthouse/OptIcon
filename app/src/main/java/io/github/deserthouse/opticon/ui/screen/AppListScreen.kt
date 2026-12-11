@@ -189,7 +189,8 @@ fun AppListScreen(
                         )
                         val badgeStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                         val gapPx = with(density) { 10.dp.roundToPx() }
-                        val badgePaddingPx = with(density) { (6.dp * 2).roundToPx() }
+                        // 与徽章文字两侧的 padding(horizontal = 6.dp) 同一种取整：各边分别取整再相加
+                        val badgePaddingPx = with(density) { 6.dp.roundToPx() * 2 }
                         val available = constraints.maxWidth
                         val badge = remember(
                             available, version, wordmarkStyle, badgeStyle, density, fontFamilyResolver,
