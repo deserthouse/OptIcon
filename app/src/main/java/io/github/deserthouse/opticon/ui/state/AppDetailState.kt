@@ -129,3 +129,14 @@ fun hitLevelRes(source: HitSource): Int = when (source) {
     HitSource.AUTO_MISS -> R.string.hit_auto_miss
     HitSource.OTHER -> R.string.hit_other
 }
+
+/** 开关下面那一句「来源」。来源字段只在预览算完时更新（`debouncePreview` 的 300 ms 防抖），开关却是一拨
+ *  就变——这段空档里两头的说法都对不上：刚打开时字段还是 DISABLED，照搬就成了「开关开着、来源写着
+ *  未启用」；刚关掉时字段还留着上一个来源，成了「开关关着、来源写着图标包」。开关关着一律说未启用
+ *  （DISABLED 只在关闭时写入，关着的终态本来就是它）；开着而还没算出来时说「正在检测」；其余与
+ *  hitLevelRes 相同。 */
+fun enableSourceLabelRes(methodEnabled: Boolean, source: HitSource): Int = when {
+    !methodEnabled -> R.string.hit_disabled
+    source == HitSource.DISABLED -> R.string.hit_checking
+    else -> hitLevelRes(source)
+}
