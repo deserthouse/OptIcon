@@ -8,14 +8,19 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,7 +30,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -33,20 +37,30 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.takeOrElse
 import io.github.deserthouse.opticon.ui.session.EditorSessionCore
 import io.github.deserthouse.opticon.ui.state.StatusBarMode
 import kotlin.math.roundToInt
 import io.github.deserthouse.opticon.ui.theme.OptShapes
+import io.github.deserthouse.opticon.ui.theme.OptSpacing
+import io.github.deserthouse.opticon.ui.theme.OptTypeAdjustments
 
 @Composable
 fun PreviewCard(
@@ -96,37 +110,11 @@ fun PreviewCard(
     ) {
         Column(modifier = Modifier.padding(bottom = 12.dp)) {
             // Header row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(io.github.deserthouse.opticon.R.string.preview_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = stringResource(mode.labelRes),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    IconButton(
-                        onClick = onToggleMode
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Brightness6,
-                            contentDescription = stringResource(io.github.deserthouse.opticon.R.string.toggle_preview_mode),
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
+            PreviewHeader(
+                title = stringResource(io.github.deserthouse.opticon.R.string.preview_title),
+                modeLabel = stringResource(mode.labelRes),
+                onToggleMode
+            )
 
             // Status bar simulation
             Box(
@@ -224,15 +212,166 @@ fun PreviewCard(
 
             // Bottom legend — U-4: weight-split columns keep each label on one
             // line at large font scales (the old SpaceBetween let labels wrap and
-            // the dot drifted off the first line)
-            Row(
+            // the dot drifted off the first line). That only holds while each
+            // half is wide enough; past that the two entries stack and wrap
+            // instead of being cut to their first few letters (visual audit V02).
+            val legendIcon = stringResource(io.github.deserthouse.opticon.R.string.preview_legend_icon)
+            val legendEdge = stringResource(io.github.deserthouse.opticon.R.string.preview_legend_edge)
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 6.dp)
             ) {
-                LegendDot(color = Color(0xFFFFFFFF), label = stringResource(io.github.deserthouse.opticon.R.string.preview_legend_icon), modifier = Modifier.weight(1f))
-                LegendDot(color = Color(0xCCCCCCCC.toInt()), label = stringResource(io.github.deserthouse.opticon.R.string.preview_legend_edge), modifier = Modifier.weight(1f))
+                val density = LocalDensity.current
+                val fontFamilyResolver = LocalFontFamilyResolver.current
+                val layoutDirection = LocalLayoutDirection.current
+                val textMeasurer = rememberTextMeasurer()
+                val legendStyle = MaterialTheme.typography.labelSmall
+                val dotPx = with(density) { (8.dp + 4.dp).roundToPx() }
+                val available = constraints.maxWidth
+                val oneRow = remember(
+                    available, legendIcon, legendEdge, legendStyle, density, fontFamilyResolver,
+                    layoutDirection, textMeasurer, dotPx
+                ) {
+                    fun width(label: String) = textMeasurer.measure(
+                        AnnotatedString(label), legendStyle.copy(fontSize = 10.sp), maxLines = 1,
+                        density = density, fontFamilyResolver = fontFamilyResolver,
+                        layoutDirection = layoutDirection
+                    ).size.width
+                    legendsFitOneRow(available, width(legendIcon), width(legendEdge), dotPx)
+                }
+                if (oneRow) {
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        LegendDot(color = Color(0xFFFFFFFF), label = legendIcon, modifier = Modifier.weight(1f))
+                        LegendDot(color = Color(0xCCCCCCCC.toInt()), label = legendEdge, modifier = Modifier.weight(1f))
+                    }
+                } else {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        LegendDot(color = Color(0xFFFFFFFF), label = legendIcon, modifier = Modifier.fillMaxWidth(), wrap = true)
+                        Spacer(modifier = Modifier.height(OptSpacing.rowInner))
+                        LegendDot(color = Color(0xCCCCCCCC.toInt()), label = legendEdge, modifier = Modifier.fillMaxWidth(), wrap = true)
+                    }
+                }
             }
+        }
+    }
+}
+
+/** 标题行放不放得下：标题、与模式组之间的最小间距、模式标签、标签与图标之间的间距、48 dp 的图标位，
+ *  加起来不超过可用宽度。单位都是像素。 */
+internal fun headerFitsOneRow(
+    availablePx: Int,
+    titlePx: Int,
+    labelPx: Int,
+    gapPx: Int,
+    buttonPx: Int,
+    labelGapPx: Int
+): Boolean = titlePx + gapPx + labelPx + labelGapPx + buttonPx <= availablePx
+
+/** 两条图例各占一半时放不放得下：每一半都要容下色点、色点与文字的间距和整条文字。单位都是像素。 */
+internal fun legendsFitOneRow(
+    availablePx: Int,
+    firstLabelPx: Int,
+    secondLabelPx: Int,
+    dotPx: Int
+): Boolean {
+    val half = availablePx / 2
+    return dotPx + firstLabelPx <= half && dotPx + secondLabelPx <= half
+}
+
+/**
+ * 标题行。放得下就维持单行——标题在左，模式标签与图标在右，和改动前一样；放不下时标题独占一行，
+ * 下一行是可换行的标签与图标（视觉审查 V02，2026-12-11）。
+ *
+ * 改动前这一行是「标题先量、标签再量、图标按钮最后」：大字体英文下标题占满一行余下的宽度，
+ * 标签再挤掉 48 dp 的按钮，切换图标成了零宽。现在按实测宽度决定排法。
+ */
+@Composable
+private fun PreviewHeader(title: String, modeLabel: String, onToggleMode: () -> Unit) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        val density = LocalDensity.current
+        val fontFamilyResolver = LocalFontFamilyResolver.current
+        val layoutDirection = LocalLayoutDirection.current
+        val textMeasurer = rememberTextMeasurer()
+        val titleStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+        val labelStyle = MaterialTheme.typography.labelSmall
+        // 标题与模式组之间的最小间距，加上模式组自己左侧留的 8 dp（波纹从标签左边一点开始）
+        val gapPx = with(density) { (16.dp + 8.dp).roundToPx() }
+        val buttonPx = with(density) { 48.dp.roundToPx() }
+        val labelGapPx = with(density) { 8.dp.roundToPx() }
+        val available = constraints.maxWidth
+        val oneRow = remember(
+            available, title, modeLabel, titleStyle, labelStyle, density, fontFamilyResolver,
+            layoutDirection, textMeasurer, gapPx, buttonPx, labelGapPx
+        ) {
+            val titlePx = textMeasurer.measure(
+                AnnotatedString(title), titleStyle, density = density,
+                fontFamilyResolver = fontFamilyResolver, layoutDirection = layoutDirection
+            ).size.width
+            val labelPx = textMeasurer.measure(
+                AnnotatedString(modeLabel), labelStyle, density = density,
+                fontFamilyResolver = fontFamilyResolver, layoutDirection = layoutDirection
+            ).size.width
+            headerFitsOneRow(available, titlePx, labelPx, gapPx, buttonPx, labelGapPx)
+        }
+        if (oneRow) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = titleStyle,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                ModeToggle(modeLabel, singleLine = true, onToggleMode)
+            }
+        } else {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(text = title, style = titleStyle)
+                // 模式组整体左移 8 dp：标签的左缘与上面的标题对齐
+                Box(modifier = Modifier.offset(x = (-8).dp)) {
+                    ModeToggle(modeLabel, singleLine = false, onToggleMode)
+                }
+            }
+        }
+    }
+}
+
+/** 标题上的模式切换：标签与图标整组可点，高度与图标位都不小于 48 dp；单行模式下标签不换行。 */
+@Composable
+private fun ModeToggle(modeLabel: String, singleLine: Boolean, onToggleMode: () -> Unit) {
+    val action = stringResource(io.github.deserthouse.opticon.R.string.toggle_preview_mode)
+    Row(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .defaultMinSize(minWidth = 48.dp)
+            .clip(CircleShape)
+            .clickable(onClickLabel = action, role = Role.Button, onClick = onToggleMode)
+            .padding(start = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = modeLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f, fill = false),
+            maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+            softWrap = !singleLine
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Rounded.Brightness6,
+                contentDescription = null,   // 动作由这一组的 clickable 说明，当前模式就是标签上的字
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -295,30 +434,41 @@ private fun DrawScope.drawIcon(bitmap: Bitmap, tintColor: Color) {
     )
 }
 
+/** 图例的一条。wrap = false 时只有一行（放得下才这么排，见 legendsFitOneRow）；wrap = true 时文字换行，
+ *  色点对齐第一行的中线。 */
 @Composable
-private fun LegendDot(color: Color, label: String, modifier: Modifier = Modifier) {
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+private fun LegendDot(color: Color, label: String, modifier: Modifier = Modifier, wrap: Boolean = false) {
+    // labelSmall 的行高减去色点的高度，余下的上下均分
+    val dotTop = with(LocalDensity.current) {
+        val lineHeight = MaterialTheme.typography.labelSmall.lineHeight.takeOrElse { OptTypeAdjustments.hintLine }
+        ((lineHeight.toPx() - 8.dp.toPx()) / 2f).coerceAtLeast(0f).toDp()
+    }
+    Row(modifier = modifier, verticalAlignment = if (wrap) Alignment.Top else Alignment.CenterVertically) {
         // E4: the white dot sits on a white card — a 1dp variant outline
         // keeps both legend swatches visible in light theme.
-        Surface(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    shape = CircleShape
-                ),
-            color = color
-        ) {}
+        Box(modifier = Modifier.padding(top = if (wrap) dotTop else 0.dp)) {
+            Surface(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        shape = CircleShape
+                    ),
+                color = color
+            ) {}
+        }
         Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 10.sp,
-            maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            modifier = if (wrap) Modifier.weight(1f, fill = false) else Modifier,
+            maxLines = if (wrap) Int.MAX_VALUE else 1,
+            overflow = if (wrap) androidx.compose.ui.text.style.TextOverflow.Clip
+                       else androidx.compose.ui.text.style.TextOverflow.Ellipsis
         )
     }
 }
