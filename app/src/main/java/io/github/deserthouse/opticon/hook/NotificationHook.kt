@@ -39,7 +39,7 @@ import java.util.concurrent.atomic.AtomicLong
  *     cache entry for that package, so re-baked icons apply without
  *     restarting SystemUI (new notifications pick up the new bitmap)
  */
-object NotificationHook {
+object NotificationHook : ShadeIconState.Host {
 
     private const val TAG = "OptIcon/NotifHook"
     private const val MODULE_PKG = "io.github.deserthouse.opticon"
@@ -74,10 +74,12 @@ object NotificationHook {
     private val complianceExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     @Volatile
-    private var initialized = false
+    override var initialized = false
+        private set
 
     @Volatile
-    private var masterEnabled = true
+    override var masterEnabled = true
+        private set
 
     @Volatile
     private var moduleFilesDir: File? = null
@@ -103,10 +105,11 @@ object NotificationHook {
      *  它一变，图标缓存整体作废——镜像可能被更新，被上游撤销的包的镜像已被删除。 */
     private val rulesStamp = RulesStampTracker { onRulesStampChanged() }
 
-    /** Shade row icon mode: "app" (force app icon) / "notif" (force small
-     *  icon) / "pref" (respect the app's preferSmallIcon extra). */
+    /** Shade row icon mode: "app" / "notif" / "pref" — what each one means
+     *  is in ShadeIconDecision. */
     @Volatile
-    private var shadeIconMode = "app"
+    override var shadeIconMode = "app"
+        private set
 
     /** mtime of shade_icon_mode when last read; -1 = file absent */
     @Volatile
@@ -954,36 +957,40 @@ object NotificationHook {
         }
     }
 
+    /** shouldShowAppIcon 的回调体（接线），单测进得去。决策在 ShadeIconDecision，分派与缓存在 ShadeIconGate，取参在 ShadeIconInputs，
+     *  运行时状态经 ShadeIconState 接过来。 */
+    private val shadeIconHook = ShadeIconHook(
+        gate = ShadeIconGate(note = { TraceLogger.i(TAG, it) }),
+        state = ShadeIconState(this),
+        warn = { TraceLogger.w(TAG, it) },
+    )
+
     /** Android 17+: hook NotificationIconStyleProviderImpl.shouldShowAppIcon —
      *  the system's switch for "show app icon vs small icon" in the shade row
-     *  (exists on 17, absent on 36 — silently skipped there). Mode comes from
-     *  the shared shade_icon_mode file (user setting, default "app" = AOSP
-     *  behavior): "notif" forces the (replaced) small icon, "pref" lets the
-     *  app's own preferSmallIcon extra decide via the original method. */
+     *  (present in the 17 image CE2A.260420 and in the 17.0.0_r1 source; in the
+     *  36 image checked the class is there with that method stripped, so nothing
+     *  is hooked on 16. 17.0.0_r2 moves the provider to another package; the
+     *  class is not found there and the mode stays inactive until the name is
+     *  added). Mode comes from the shared
+     *  shade_icon_mode file (user setting, default "app"): what each mode
+     *  means is in ShadeIconDecision. The system's own rule is the baseline —
+     *  it keeps the small icon for system apps without a launcher entry
+     *  ("Android System" / USB / debugging), and no mode here may drop that
+     *  (issue #1). */
     private fun hookShadeAppIcon(xposed: XposedInterface, classLoader: ClassLoader) {
         try {
             val impl = classLoader.loadClass(
                 "com.android.systemui.statusbar.notification.row.icon.NotificationIconStyleProviderImpl"
             )
-            val methods = impl.declaredMethods.filter {
-                it.name == "shouldShowAppIcon" && it.returnType == java.lang.Boolean.TYPE
-            }
+            val methods = ShadeIconHook.targets(impl)
             if (methods.isEmpty()) {
-                TraceLogger.i(TAG, "shouldShowAppIcon not found (pre-17), skipped")
+                TraceLogger.i(TAG, "shouldShowAppIcon not found on this build, shade icon mode inactive")
                 return
             }
             for (m in methods) {
                 xposed.hook(m).setId("opticon:shouldShowAppIcon").intercept(
                     XposedInterface.Hooker { chain ->
-                        try {
-                            if (!initialized) return@Hooker chain.proceed()
-                            maybeRefreshShadeMode()
-                            if (!masterEnabled || shadeIconMode == "pref") return@Hooker chain.proceed()
-                            shadeIconMode == "app"
-                        } catch (e: Throwable) {
-                            TraceLogger.w(TAG, "shouldShowAppIcon hook: ${e.message}")
-                            try { chain.proceed() } catch (_: Exception) { false }
-                        }
+                        shadeIconHook.intercept(chain.args.toList()) { chain.proceed() }
                     }
                 )
             }
@@ -1016,7 +1023,7 @@ object NotificationHook {
     }
 
     /** Rate-limited hot re-check of shade_icon_mode (max one stat per 3s) */
-    private fun maybeRefreshShadeMode() {
+    override fun maybeRefreshShadeMode() {
         val now = android.os.SystemClock.elapsedRealtime()
         val last = lastShadeModeCheck.get()
         if (now - last < MASTER_SWITCH_RECHECK_MS) return

@@ -38,7 +38,7 @@
     <string name="notif_style_section">Notification Style</string>
             <string name="shade_icon_title">Notification area icons</string>
     <string name="shade_mode_app">App icons</string>
-    <string name="shade_mode_app_desc">Show the app\'s own icon (original system behavior)</string>
+    <string name="shade_mode_app_desc">Show the app\'s own icon; system apps without a launcher entry keep their notification icon</string>
     <string name="shade_mode_notif">Notification icons</string>
     <string name="shade_mode_notif_desc">Show the icon embedded in the notification itself</string>
     <string name="shade_mode_pref">Respect app preference</string>
