@@ -86,7 +86,7 @@ import io.github.deserthouse.opticon.ui.component.SourcePickerSheet
 import io.github.deserthouse.opticon.ui.state.AppDetailState
 import io.github.deserthouse.opticon.ui.state.IconStrategy
 import io.github.deserthouse.opticon.ui.state.enableSourceLabelRes
-import io.github.deserthouse.opticon.ui.state.hitLevelRes
+import io.github.deserthouse.opticon.ui.state.sourceTagRes
 import io.github.deserthouse.opticon.ui.theme.OptShapes
 import io.github.deserthouse.opticon.ui.theme.OptSpacing
 import io.github.deserthouse.opticon.ui.session.EditorSessionCore
@@ -241,7 +241,7 @@ fun AppDetailScreen(
                         Column(Modifier.weight(1f)) {
                             Text(stringResource(R.string.enable_custom_icon), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
                             Text(
-                                stringResource(R.string.source_prefix, stringResource(enableSourceLabelRes(state.methodEnabled, state.hitSource))),
+                                stringResource(R.string.source_prefix, stringResource(enableSourceLabelRes(state.methodEnabled, state.hitSource, state.hitSourceResolved))),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -273,7 +273,7 @@ fun AppDetailScreen(
                 Column {
                     PreviewCard(
                         state.previewBitmap, state.previewMode, state.previewState, viewModel::togglePreviewMode,
-                        sourceTag = stringResource(hitLevelRes(state.hitSource))   // 批 W U10：不再显示枚举名（ADAPTIVE 这类）
+                        sourceTag = stringResource(sourceTagRes(state.hitSource, state.hitSourceResolved))   // 批 W U10：不再显示枚举名（ADAPTIVE 这类）
                     )
                     Spacer(Modifier.height(OptSpacing.cardGap))
                 }

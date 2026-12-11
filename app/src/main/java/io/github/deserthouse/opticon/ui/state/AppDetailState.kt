@@ -51,6 +51,9 @@ data class AppDetailState(
 
     // Current hit level
     val hitSource: HitSource = HitSource.OTHER,
+    /** hitSource 是否已经算出来。打开页面、切换来源时它先被复位成 OTHER（引擎把 OTHER 当「未指定」），拨开开关后
+     *  也要重算——要等预览算完它才有意义。这段时间里界面不照搬字段说「其他」或「未启用」，说「正在检测」。 */
+    val hitSourceResolved: Boolean = false,
 
     // Bottom sheet (strategy-2 only)
     val sheetVisible: Boolean = false,
@@ -131,12 +134,15 @@ fun hitLevelRes(source: HitSource): Int = when (source) {
 }
 
 /** 开关下面那一句「来源」。来源字段只在预览算完时更新（`debouncePreview` 的 300 ms 防抖），开关却是一拨
- *  就变——这段空档里两头的说法都对不上：刚打开时字段还是 DISABLED，照搬就成了「开关开着、来源写着
- *  未启用」；刚关掉时字段还留着上一个来源，成了「开关关着、来源写着图标包」。开关关着一律说未启用
- *  （DISABLED 只在关闭时写入，关着的终态本来就是它）；开着而还没算出来时说「正在检测」；其余与
- *  hitLevelRes 相同。 */
-fun enableSourceLabelRes(methodEnabled: Boolean, source: HitSource): Int = when {
+ *  就变；打开页面、切换来源时字段又先被复位成 OTHER——这两段空档里照搬字段都是错的话：刚打开一个已启用的
+ *  应用说「其他」，刚拨开说「未启用」，刚关掉还留着上一个来源。开关关着一律说未启用；开着而来源还没算出来
+ *  （`hitSourceResolved` 为 false）说「正在检测」；其余与 hitLevelRes 相同。 */
+fun enableSourceLabelRes(methodEnabled: Boolean, source: HitSource, resolved: Boolean): Int = when {
     !methodEnabled -> R.string.hit_disabled
-    source == HitSource.DISABLED -> R.string.hit_checking
+    !resolved -> R.string.hit_checking
     else -> hitLevelRes(source)
 }
+
+/** 预览卡上「来源」那一句：同上，还没算出来时不说「其他」。 */
+fun sourceTagRes(source: HitSource, resolved: Boolean): Int =
+    if (resolved) hitLevelRes(source) else R.string.hit_checking
