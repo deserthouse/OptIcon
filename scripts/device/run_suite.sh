@@ -1342,11 +1342,22 @@ box_inside() {  # box_inside "左 上 右 下" "宽 高"：这个外框在屏幕
 }
 screen_wh() { as wm size | tr -d '\r' | awk '{w=$NF; sub("x"," ",w); print w}' | tail -1; }   # 生效的宽高：有 Override 时是 Override 那一行
 pill_contrast() { python "$DIR/contrast.py" "$@"; }   # 标签文字与底色的对比度：最低值低于下限退出 1（取样法见 contrast.py）
-badge_text() { ui_text 'v[0-9][0-9A-Za-z.\-]*|Beta|RC|Alpha'; }   # 顶栏的版本徽章：完整的版本号，或预发布阶段的短标签
-badge_ok() {  # 徽章是完整的版本号或「Beta」「RC」「Alpha」→ 退出 0；取不到、或是别的文字（被截断的半截）都算不过
-  local b v
-  b=$(badge_text); v=$(sed -n 's/^val MODULE_VERSION_NAME = "\(.*\)"$/\1/p' "$ROOT/app/build.gradle.kts" | tr -d '\r')
-  python -c "import sys; sys.exit(0 if sys.argv[1] and sys.argv[1] in (sys.argv[2], 'Beta', 'RC', 'Alpha') else 1)" "$b" "v$v"
+suite_version() { sed -n 's/^val MODULE_VERSION_NAME = "\(.*\)"$/\1/p' "$ROOT/app/build.gradle.kts" | tr -d '\r'; }   # 被测源码的版本号
+badge_short() {  # 阶段短标签，与 AppListScreen.kt 的 shortBadgeText 是同一条规则：预发布 → 阶段名（rc → RC，其余首字母大写）；正式版 → 「v主.次」
+  case "$1" in
+    *-alpha) echo Alpha;; *-beta) echo Beta;; *-rc) echo RC;;
+    *) echo "v${1%%.*}.$(echo "${1#*.}" | cut -d. -f1)";;
+  esac
+}
+badge_text() {  # 顶栏字标右侧、同一行的版本徽章的文字（徽章带着读屏描述「v版本号」，按它找）；这一行没有徽章 → 空串
+  local v; v=$(suite_version)
+  python "$DIR/nodebox.py" beside "$OUT/_ui.xml" "OptIcon" "v$v" 2>/dev/null
+}
+badge_ok() {  # badge_ok full|short：徽章的文字必须是完整的版本号（full）或阶段短标签（short）→ 退出 0。
+              # 这台设备上默认字体放得下完整版本、2.0 倍字体放得下短标签——各钉一个期望值，按宽度选错了就不过；「不显示」只发生在
+              # 更窄的屏上，这里不算过。界面树里的文字是截断之前的那一句：这条断言核对了「按宽度选了哪一种」，截没截要看截图
+  local b; b=$(badge_text)
+  if [ "$1" = short ]; then [ "$b" = "$(badge_short "$(suite_version)")" ]; else [ -n "$b" ] && [ "$b" = "v$(suite_version)" ]; fi
 }
 d25_home_buttons() {  # d25_home_buttons 标签 最小边长px：顶栏的「刷新」「设置」各查一条
   local btn
@@ -1371,7 +1382,7 @@ d25_preview() {  # d25_preview 标签：预览卡上的模式切换与图例（�
 d25_two_x() {  # 2.0 倍字体。中途返回也没关系：字体由调用方还原
   app_launch || { check "D25 2.0 倍字体下冷启动应用" false; return; }
   dump
-  check "D25 2.0 倍字体下顶栏的版本徽章是完整的版本号或阶段短标签" badge_ok
+  check "D25 2.0 倍字体下顶栏的徽章是阶段短标签" badge_ok short
   note "D25 2.0 倍字体下顶栏徽章的文字" "$(badge_text)"
   d25_home_buttons "2.0 倍字体下" "$D25_MIN"
   shot d25-04-home-2x
@@ -1379,7 +1390,7 @@ d25_two_x() {  # 2.0 倍字体。中途返回也没关系：字体由调用方�
   detail_switch on; dump
   d25_preview "2.0 倍字体下"
   shot d25-05-detail-2x
-  note "D25 视觉判读（需要原生视觉模型）" "d25-04-home-2x.png：顶栏是「OptIcon」加阶段短标签（或完整版本号），徽章没有被截断，刷新与设置两个图标完整；d25-05-detail-2x.png：预览卡的标题与模式切换上下排列时，图标在标签右侧、两条图例各占一行或一行两条、都没有被截断；d25-01-home.png：应用名仍是卡片上第一眼看到的内容，「Adaptive」标签不抢眼"
+  note "D25 视觉判读（需要原生视觉模型）" "d25-04-home-2x.png：顶栏是「OptIcon」加阶段短标签，徽章没有被截断，刷新与设置两个图标完整；d25-05-detail-2x.png：预览卡的标题与模式切换上下排列时，图标在标签右侧、两条图例各占一行或一行两条、都没有被截断；d25-01-home.png：应用名仍是卡片上第一眼看到的内容，「Adaptive」标签不抢眼"
   leave_discard
 }
 
@@ -1390,7 +1401,7 @@ d25() {  # 视觉审查修复批（2026-12-12）：开关留在原位、来源�
   prefs_inject "$OUT/backup/optcon_prefs.xml"
   app_launch || { check "D25 冷启动应用" false; return; }
   dump
-  check "D25 顶栏的版本徽章是完整的版本号或阶段短标签" badge_ok
+  check "D25 顶栏的徽章是完整的版本号" badge_ok full
   note "D25 顶栏徽章的文字" "$(badge_text)"
   d25_home_buttons "默认字体下" "$D25_MIN"
   shot d25-01-home

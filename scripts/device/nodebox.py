@@ -7,6 +7,9 @@
       clickable="true" 的那一层的外框（按钮里的文字所在的控件）；没有可点的祖先就取它自己。没有匹配退出 1
   python nodebox.py list <ui.xml> <正则>
       每个匹配一行："左 上 右 下 clickable text"（全部匹配，按文档顺序）
+  python nodebox.py beside <ui.xml> <锚点文字> <要找的文字>
+      锚点（文字与它相同的第一个节点）右侧、同一行里，文字或读屏描述与要找的文字相同的第一个节点 →
+      输出它的文字。顶栏的版本徽章这样取：列表里别处出现同样的字不算。没有 → 退出 1
 """
 import html
 import re
@@ -23,7 +26,7 @@ def nodes_with_ancestors(xml):
                 stack.pop()
             continue
         g = lambda k: (re.search(k + r'="([^"]*)"', tok) or [None, ""])[1]
-        b = [int(x) for x in re.findall(r"\d+", g("bounds"))]
+        b = [int(x) for x in re.findall(r"-?\d+", g("bounds"))]   # 伸到屏幕外的节点外框带负号
         if len(b) != 4:
             continue
         n = {"l": b[0], "t": b[1], "r": b[2], "b": b[3], "text": g("text"), "desc": g("content-desc"),
@@ -37,8 +40,23 @@ def matches(node, pattern):
     return bool(re.fullmatch(pattern, node["text"]) or re.fullmatch(pattern, node["desc"]))
 
 
+def beside(xml, anchor, want):
+    nodes = [n for n, _ in nodes_with_ancestors(html.unescape(io_read(xml)))]
+    a = next((n for n in nodes if n["text"] == anchor), None)
+    if a is not None:
+        for n in nodes:
+            mid = (n["t"] + n["b"]) / 2
+            if n["l"] >= a["r"] and a["t"] <= mid <= a["b"] and want in (n["text"], n["desc"]):
+                print(n["text"])
+                return
+    sys.exit(1)
+
+
 def main():
     mode, xml, pattern = sys.argv[1], sys.argv[2], sys.argv[3]
+    if mode == "beside":
+        beside(xml, pattern, sys.argv[4])
+        return
     hits = [(n, chain) for n, chain in nodes_with_ancestors(html.unescape(io_read(xml))) if matches(n, pattern)]
     if mode == "list":
         for n, _ in hits:
