@@ -246,7 +246,8 @@ private fun StatusPill(
             // ME-05：警示分支前景配 onErrorContainer（旧实现无 alert 前景分支）
             alert -> MaterialTheme.colorScheme.onErrorContainer
             active -> MaterialTheme.colorScheme.primary
-            dim -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+            // 视觉审查 V03（2026-12-11）：压低靠底色与字重，不靠透明——0.6 的透明度在浅色主题下只有 2.90∶1，读起来像失效
+            dim -> MaterialTheme.colorScheme.onSurfaceVariant
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         },
         label = "pillFg"
