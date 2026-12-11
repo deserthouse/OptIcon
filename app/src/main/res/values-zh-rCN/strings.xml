@@ -305,6 +305,7 @@
     <string name="hit_iconpack">图标包</string>
     <string name="hit_remote">云端订阅</string>
     <string name="hit_auto_miss">无可用来源</string>
+    <string name="hit_checking">正在检测…</string>
     <string name="hit_other">其他</string>
     <string name="hit_manual">自定义来源</string>
     <!-- Sync status (#20 i18n: engines/VM resolve via context, no hardcoded UI text) -->

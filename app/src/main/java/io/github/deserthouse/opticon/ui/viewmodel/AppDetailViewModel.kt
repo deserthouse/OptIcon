@@ -135,7 +135,7 @@ class AppDetailViewModel(
                 methodEnabled = PreferenceManager.isMethodEnabled(packageName),
                 perfectIconsBitmap = null, adaptiveForeground = null, adaptiveBackground = null,
                 isAdaptiveIcon = null, previewBitmap = null,
-                previewState = EditorSessionCore.PreviewState.Missing, hitSource = HitSource.OTHER
+                previewState = EditorSessionCore.PreviewState.Missing, hitSource = HitSource.OTHER, hitSourceResolved = false
             )
         }
         viewModelScope.launch {
@@ -280,7 +280,7 @@ class AppDetailViewModel(
                     if (bmp != null) {
                         val sel = _state.value
                         if (sel.strategy == IconStrategy.ASSET_IMPORT && sel.assetSubStrategy == AssetSubStrategy.PERFECT_ICONS) {
-                            _state.update { it.copy(perfectIconsBitmap = bmp, previewBitmap = bmp, hitSource = HitSource.PICP) }
+                            _state.update { it.copy(perfectIconsBitmap = bmp, previewBitmap = bmp, hitSource = HitSource.PICP, hitSourceResolved = true) }
                         } else {
                             _state.update { it.copy(perfectIconsBitmap = bmp) }
                         }
@@ -313,6 +313,7 @@ class AppDetailViewModel(
             redrawParams = clampedScaleFor(target, redrawParams),
             previewBitmap = if (changed) null else previewBitmap,
             hitSource = if (changed) HitSource.OTHER else hitSource,
+            hitSourceResolved = if (changed) false else hitSourceResolved,
             capturedOriginalInUse = if (target == IconStrategy.ALGORITHM) capturedOriginalInUse else false
         )
     }
@@ -347,7 +348,7 @@ class AppDetailViewModel(
                 // C05：PICP 即时预览在对齐清理后回填（有素材才回填）
                 .let { s ->
                     if (sub == AssetSubStrategy.PERFECT_ICONS && newPicp != null)
-                        s.copy(previewBitmap = newPicp, hitSource = HitSource.PICP) else s
+                        s.copy(previewBitmap = newPicp, hitSource = HitSource.PICP, hitSourceResolved = true) else s
                 }
         }
         if (sub == AssetSubStrategy.ADAPTIVE_DECOMPOSE) decomposeAdaptiveIcon()
@@ -415,7 +416,8 @@ class AppDetailViewModel(
 
     fun setMethodEnabled(enabled: Boolean) {
         markDirty()
-        _state.update { it.copy(methodEnabled = enabled) }
+        // 拨开之后来源要重算：关着时字段是 DISABLED，不能照搬到「开关开着」的那一句上
+        _state.update { it.copy(methodEnabled = enabled, hitSourceResolved = it.hitSourceResolved && !enabled) }
         debouncePreview()
     }
 
@@ -795,10 +797,10 @@ class AppDetailViewModel(
                     }
                     if (failStage == null && session.revisionNow() == savedRevision) {
                         // C01：保存期间有新编辑时不回写——草稿字段（开关/来源等）优先于已提交快照
-                        _state.update { it.copy(methodEnabled = true, hitSource = bakeResult.source) }
+                        _state.update { it.copy(methodEnabled = true, hitSource = bakeResult.source, hitSourceResolved = true) }
                         clearDraft()
                     } else if (failStage == null) {
-                        _state.update { it.copy(hitSource = bakeResult.source) } // 仅更新来源显示，不动开关草稿
+                        _state.update { it.copy(hitSource = bakeResult.source, hitSourceResolved = true) } // 仅更新来源显示，不动开关草稿
                         clearDraft()
                     } else {
                         ok = false
@@ -914,7 +916,7 @@ class AppDetailViewModel(
         val pkgAtStart = s.packageName // RB-3b：会话切走后过期预览不回填
         // C08（X4）：关闭态不再画应用图标伪结果——契约回落=规则库/原生图标，
         // 启动图标轮廓不代表真实回落产物；空预览+既有关闭引导文案才是诚实表达
-        if (!s.methodEnabled) { _state.update { it.copy(previewBitmap = null, previewState = EditorSessionCore.PreviewState.Missing, hitSource = HitSource.DISABLED) }; return }
+        if (!s.methodEnabled) { _state.update { it.copy(previewBitmap = null, previewState = EditorSessionCore.PreviewState.Missing, hitSource = HitSource.DISABLED, hitSourceResolved = true) }; return }
         _state.update { it.copy(previewState = EditorSessionCore.PreviewState.Updating(lastSourceTag = s.hitSource.name)) }
         try {
             val ctx = getApplication<Application>().applicationContext
@@ -933,7 +935,7 @@ class AppDetailViewModel(
                 result.bitmap != null -> EditorSessionCore.PreviewState.Current(result.source.name)
                 else -> EditorSessionCore.PreviewState.Missing
             }
-            _state.update { it.copy(previewBitmap = result.bitmap, hitSource = result.source, previewState = ps) }
+            _state.update { it.copy(previewBitmap = result.bitmap, hitSource = result.source, hitSourceResolved = true, previewState = ps) }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e // C05：取消继续传播，不清除新任务的进行中状态
         } catch (e: Exception) {
@@ -942,7 +944,7 @@ class AppDetailViewModel(
             // A5.2：异常也必须落终态，否则 Updating 态卡死 spinner
             val ps = if (_state.value.previewBitmap != null) EditorSessionCore.PreviewState.Current(HitSource.OTHER.name)
                      else EditorSessionCore.PreviewState.Missing
-            _state.update { it.copy(hitSource = HitSource.OTHER, previewState = ps) }
+            _state.update { it.copy(hitSource = HitSource.OTHER, hitSourceResolved = true, previewState = ps) }
         }
     }
 

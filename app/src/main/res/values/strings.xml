@@ -309,6 +309,7 @@
     <string name="hit_iconpack">Icon pack</string>
     <string name="hit_remote">Cloud subscription</string>
     <string name="hit_auto_miss">No source hit</string>
+    <string name="hit_checking">Checking…</string>
     <string name="hit_other">Other</string>
     <string name="hit_manual">Custom source</string>
     <!-- Sync status (#20 i18n: engines/VM resolve via context, no hardcoded UI text) -->

@@ -85,7 +85,8 @@ import io.github.deserthouse.opticon.ui.component.PreviewCard
 import io.github.deserthouse.opticon.ui.component.SourcePickerSheet
 import io.github.deserthouse.opticon.ui.state.AppDetailState
 import io.github.deserthouse.opticon.ui.state.IconStrategy
-import io.github.deserthouse.opticon.ui.state.hitLevelRes
+import io.github.deserthouse.opticon.ui.state.enableSourceLabelRes
+import io.github.deserthouse.opticon.ui.state.sourceTagRes
 import io.github.deserthouse.opticon.ui.theme.OptShapes
 import io.github.deserthouse.opticon.ui.theme.OptSpacing
 import io.github.deserthouse.opticon.ui.session.EditorSessionCore
@@ -99,6 +100,7 @@ import kotlinx.coroutines.withContext
 // Old layout stacked three strategy cards with nested sub-panels.
 // New layout: preview first, source summary + change button, then only the
 // controls relevant to the CURRENT source, then a clear commit action.
+// 2026-12-11（视觉审查 V01）：开关与来源摘要挪到第一位，预览卡排其后——开关的位置在任何状态下都不变。
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -222,21 +224,10 @@ fun AppDetailScreen(
         ) {
             Spacer(Modifier.height(8.dp))
 
-            // ═══ ① RESULT PREVIEW ═══
-            // 批 W8（2026-11-30 审查）：未启用时做不出预览（AppDetailViewModel 在未启用时把预览位图置空），
-            // 顶上却留着一大块只显示问号的状态栏，当下能做的事是下面的开关——未启用时整张预览卡不显示，
-            // 启用后出现。与下面几段一样走 AnimatedVisibility。
-            AnimatedVisibility(visible = state.methodEnabled) {
-                Column {
-                    PreviewCard(
-                        state.previewBitmap, state.previewMode, state.previewState, viewModel::togglePreviewMode,
-                        sourceTag = stringResource(hitLevelRes(state.hitSource))   // 批 W U10：不再显示枚举名（ADAPTIVE 这类）
-                    )
-                    Spacer(Modifier.height(OptSpacing.cardGap))
-                }
-            }
-
-            // ═══ ② ENABLE + SOURCE SUMMARY ═══
+            // ═══ ① ENABLE + SOURCE SUMMARY ═══
+            // 视觉审查 V01（2026-12-11）：这一张卡固定排在内容的第一位。批 W8 把预览卡改成「启用后才出现」，
+            // 而它排在开关上方：开关一开，预览卡就在手指底下展开，开关被推下去 228 dp，原坐标上换成了预览的
+            // 深浅切换——试用后想立刻关回去的人，紧接着那一下点到的是另一个控件。开关留在原位，预览卡到下面展开。
             Card(shape = OptShapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
                     // Enable switch — ME-10/11: one toggleable surface with
@@ -250,7 +241,7 @@ fun AppDetailScreen(
                         Column(Modifier.weight(1f)) {
                             Text(stringResource(R.string.enable_custom_icon), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
                             Text(
-                                stringResource(R.string.source_prefix, stringResource(hitLevelRes(state.hitSource))),
+                                stringResource(R.string.source_prefix, stringResource(enableSourceLabelRes(state.methodEnabled, state.hitSource, state.hitSourceResolved))),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -273,6 +264,20 @@ fun AppDetailScreen(
                 }
             }
             Spacer(Modifier.height(OptSpacing.cardGap))
+
+            // ═══ ② RESULT PREVIEW ═══
+            // 批 W8（2026-11-30 审查）：未启用时做不出预览（AppDetailViewModel 在未启用时把预览位图置空），
+            // 顶上却留着一大块只显示问号的状态栏，当下能做的事是下面的开关——未启用时整张预览卡不显示，
+            // 启用后出现。与下面几段一样走 AnimatedVisibility。
+            AnimatedVisibility(visible = state.methodEnabled) {
+                Column {
+                    PreviewCard(
+                        state.previewBitmap, state.previewMode, state.previewState, viewModel::togglePreviewMode,
+                        sourceTag = stringResource(sourceTagRes(state.hitSource, state.hitSourceResolved))   // 批 W U10：不再显示枚举名（ADAPTIVE 这类）
+                    )
+                    Spacer(Modifier.height(OptSpacing.cardGap))
+                }
+            }
 
             // ═══ ③ CURRENT SOURCE ADJUSTMENTS ═══
             AnimatedVisibility(visible = state.methodEnabled) {
@@ -395,7 +400,7 @@ fun AppDetailScreen(
     }
 }
 
-// ━━━ Source summary row (② in the new layout) ━━
+// ━━━ Source summary row (① in the new layout) ━━
 @Composable
 private fun SourceSummaryRow(state: AppDetailState, onShowSheet: () -> Unit) {
     val (icon, label) = when (state.strategy) {

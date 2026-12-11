@@ -9,6 +9,7 @@
 # 前提：调试包（带测试接收器与明文流量声明）、root（su）、宿主机不忙（CPU 持续低于 60%，否则不跑）。
 # 三道闸：宿主机负载、设备状态（有窗口持有焦点、锁屏没有挂着）、场景完整（导航失败即停，不留凭空通过的检查）。
 # 批 W 的场景（d17~d24，2026-12-01）：格式修复 / 非方图 / 归一化与重做 / 图标包聚合 / Material 网格 / 文案 / 地址校验 / 源列表的行。
+# d25（2026-12-12）：视觉审查修复批的几何与对比度——开关留在原位、来源行与开关一致、48dp 触摸目标、标签对比度、顶栏徽章。
 # 细节见同目录 README.md。
 # 套件自带备份与还原（偏好文件、显示设置、通知权限、图标库；PIN 用完即清），还原失败会在报告里标出。
 # 视觉项（d8）只采集截图与几何数据并做基础断言；审美判读由具备视觉能力的模型或人来做。
@@ -1326,6 +1327,122 @@ d24() {  # 源列表的行（批 W8）：内置源不再常驻描述与项目地
   SCENARIO_DONE=1
 }
 
+# ═══════════════ 视觉审查修复批（2026-12-12）═══════════════
+# 外框的查找走 nodebox.py：正则、还原转义、取得到文字所在的可点控件（lib.sh 的 find.py 只按原样比对文字、只给中心点）
+node_box() { python "$DIR/nodebox.py" box "$OUT/_ui.xml" "$@" 2>/dev/null; }          # node_box 正则 [第几个] [click] → "左 上 右 下"
+has_text() { python "$DIR/nodebox.py" box "$OUT/_ui.xml" "$1" >/dev/null 2>&1; }     # 有文字整体匹配正则的节点 → 退出 0
+box_min() {  # box_min "左 上 右 下" 最小边长px：宽、高都不小于它 → 退出 0。取不到外框时是空串，照样判不过
+  python -c "import sys; l, t, r, b = [int(v) for v in sys.argv[1].split()]; m = int(sys.argv[2]); sys.exit(0 if r - l >= m and b - t >= m else 1)" "$1" "$2"
+}
+box_below() {  # box_below "左 上 右 下" 横线：这个外框整个在这条线之下 → 退出 0
+  python -c "import sys; l, t, r, b = [int(v) for v in sys.argv[1].split()]; sys.exit(0 if t > int(sys.argv[2]) else 1)" "$1" "$2"
+}
+box_inside() {  # box_inside "左 上 右 下" "宽 高"：这个外框在屏幕之内 → 退出 0
+  python -c "import sys; l, t, r, b, w, h = [int(v) for v in sys.argv[1].split() + sys.argv[2].split()]; sys.exit(0 if l >= 0 and t >= 0 and r <= w and b <= h else 1)" "$1" "$2"
+}
+screen_wh() { as wm size | tr -d '\r' | awk '{w=$NF; sub("x"," ",w); print w}' | tail -1; }   # 生效的宽高：有 Override 时是 Override 那一行
+pill_contrast() { python "$DIR/contrast.py" "$@"; }   # 标签文字与底色的对比度：最低值低于下限退出 1（取样法见 contrast.py）
+suite_version() { sed -n 's/^val MODULE_VERSION_NAME = "\(.*\)"$/\1/p' "$ROOT/app/build.gradle.kts" | tr -d '\r'; }   # 被测源码的版本号
+badge_short() {  # 阶段短标签，与 AppListScreen.kt 的 shortBadgeText 是同一条规则：预发布 → 阶段名（rc → RC，其余首字母大写）；正式版 → 「v主.次」
+  case "$1" in
+    *-alpha) echo Alpha;; *-beta) echo Beta;; *-rc) echo RC;;
+    *) echo "v${1%%.*}.$(echo "${1#*.}" | cut -d. -f1)";;
+  esac
+}
+badge_text() {  # 顶栏字标右侧、同一行的版本徽章的文字（徽章带着读屏描述「v版本号」，按它找）；这一行没有徽章 → 空串
+  local v; v=$(suite_version)
+  python "$DIR/nodebox.py" beside "$OUT/_ui.xml" "OptIcon" "v$v" 2>/dev/null
+}
+badge_ok() {  # badge_ok full|short：徽章的文字必须是完整的版本号（full）或阶段短标签（short）→ 退出 0。
+              # 这台设备上默认字体放得下完整版本、2.0 倍字体放得下短标签——各钉一个期望值，按宽度选错了就不过；「不显示」只发生在
+              # 更窄的屏上，这里不算过。界面树里的文字是截断之前的那一句：这条断言核对了「按宽度选了哪一种」，截没截要看截图
+  local b; b=$(badge_text)
+  if [ "$1" = short ]; then [ "$b" = "$(badge_short "$(suite_version)")" ]; else [ -n "$b" ] && [ "$b" = "v$(suite_version)" ]; fi
+}
+d25_home_buttons() {  # d25_home_buttons 标签 最小边长px：顶栏的「刷新」「设置」各查一条
+  local btn
+  for btn in Refresh Settings; do
+    note "D25 $1：「$btn」的外框" "$(node_box "$btn" 0 click)"
+    check "D25 $1：「$btn」不小于 48dp" box_min "$(node_box "$btn" 0 click)" "$2"
+  done
+}
+d25_legends() { has_text 'Monochrome silhouette \(white\)' && has_text 'Semi-transparent edge'; }   # 预览卡下面的两条图例
+d25_source_ok() {  # 开关下面那一句来源：启用之后读得到，既不是「Source: Disabled」也不是「Source: Checking…」
+  local t; t=$(ui_text 'Source: .*')
+  [ -n "$t" ] && ! grep_has "$t" 'Source: Disabled' && ! grep_has "$t" 'Source: Checking'
+}
+d25_preview() {  # d25_preview 标签：预览卡上的模式切换与图例（启用之后的详情页）
+  local box
+  box=$(node_box 'Dark status bar|Light status bar' 0 click)
+  note "D25 $1：模式切换的外框" "${box:-（没有）}"
+  check "D25 $1：模式切换不小于 48dp" box_min "$box" "$D25_MIN"
+  check "D25 $1：模式切换整行在屏幕之内" box_inside "$box" "$(screen_wh)"
+  check "D25 $1：两条图例都是完整的文字" d25_legends
+}
+d25_two_x() {  # 2.0 倍字体。中途返回也没关系：字体由调用方还原
+  app_launch || { check "D25 2.0 倍字体下冷启动应用" false; return; }
+  dump
+  check "D25 2.0 倍字体下顶栏的徽章是阶段短标签" badge_ok short
+  note "D25 2.0 倍字体下顶栏徽章的文字" "$(badge_text)"
+  d25_home_buttons "2.0 倍字体下" "$D25_MIN"
+  shot d25-04-home-2x
+  open_detail "$W_APP" || { check "D25 2.0 倍字体下打开 ${W_APP} 的详情页" false; return; }
+  detail_switch on; dump
+  d25_preview "2.0 倍字体下"
+  shot d25-05-detail-2x
+  note "D25 视觉判读（需要原生视觉模型）" "d25-04-home-2x.png：顶栏是「OptIcon」加阶段短标签，徽章没有被截断，刷新与设置两个图标完整；d25-05-detail-2x.png：预览卡的标题与模式切换上下排列时，图标在标签右侧、两条图例各占一行或一行两条、都没有被截断；d25-01-home.png：应用名仍是卡片上第一眼看到的内容，「Adaptive」标签不抢眼"
+  leave_discard
+}
+
+d25() {  # 视觉审查修复批（2026-12-12）：开关留在原位、来源行说的与开关一致；模式切换与顶栏按钮不小于 48dp；两条图例完整；
+         # 「Adaptive」标签的对比度；顶栏徽章不被截断。默认字体一遍，深色主题下再看一次对比度，最后 2.0 倍字体一遍
+  local b0 b b1 lab lab2 night0
+  D25_MIN=$(python -c "print(round(48 * $DENSITY))")
+  prefs_inject "$OUT/backup/optcon_prefs.xml"
+  app_launch || { check "D25 冷启动应用" false; return; }
+  dump
+  check "D25 顶栏的徽章是完整的版本号" badge_ok full
+  note "D25 顶栏徽章的文字" "$(badge_text)"
+  d25_home_buttons "默认字体下" "$D25_MIN"
+  shot d25-01-home
+  check "D25 浅色主题下「Adaptive」标签的对比度不低于 4.5∶1" pill_contrast "$OUT/d25-01-home.png" "$OUT/d25-01-home.xml" "Adaptive" 4.5
+  night0=$(as cmd uimode night | tr -d '\r' | awk '{print $NF}')
+  as cmd uimode night yes; sleep 2
+  shot d25-02-home-dark
+  check "D25 深色主题下「Adaptive」标签的对比度不低于 4.5∶1" pill_contrast "$OUT/d25-02-home-dark.png" "$OUT/d25-02-home-dark.xml" "Adaptive" 4.5
+  as cmd uimode night "${night0:-no}"; sleep 2
+  check_eq "D25 收尾：深色模式回到开始前的值" "$(as cmd uimode night | tr -d '\r' | awk '{print $NF}')" "${night0:-no}"
+  open_detail "$W_APP" || { check "D25 打开 ${W_APP} 的详情页" false; return; }
+  dump; b0=$(node_box "Enable custom notification icon" 0 click)
+  note "D25 开关行的外框（未启用）" "${b0:-（没有）}"
+  check_eq "D25 未启用时来源行是「Source: Disabled」" "$(ui_text 'Source: .*')" "Source: Disabled"
+  detail_switch on; dump; shot d25-06-detail-on
+  b1=$(node_box "Enable custom notification icon" 0 click)
+  note "D25 开关行的外框（启用之后）" "${b1:-（没有）}"
+  check_eq "D25 启用之后开关行的外框不变（开关留在原位）" "$b1" "$b0"
+  read -r _ _ _ b <<< "$b0"
+  check "D25 预览卡在开关行下方" box_below "$(node_box 'Status Bar Preview')" "$b"
+  d25_preview "默认字体下"
+  check "D25 启用之后来源行不是「未启用」、也不是「正在检测」" d25_source_ok
+  lab=$(ui_text 'Dark status bar|Light status bar')
+  check "D25 读得到预览的模式标签" test -n "$lab"
+  [ -n "$lab" ] && { tap_node "$lab"; sleep 1.5; dump; }        # 空字符串拿去查找会匹配到没有文字的节点、点到别处
+  lab2=$(ui_text 'Dark status bar|Light status bar')
+  check "D25 点一下模式切换，标签换成另一档" python -c "import sys; a, b = sys.argv[1:3]; sys.exit(0 if a and b and a != b else 1)" "$lab" "$lab2"
+  shot d25-07-detail-light
+  [ -n "$lab2" ] && { tap_node "$lab2"; sleep 1.5; dump; }
+  check_eq "D25 再点一下模式切换，标签换回来" "$(ui_text 'Dark status bar|Light status bar')" "$lab"
+  detail_switch off; dump
+  check_eq "D25 停用之后来源行是「Source: Disabled」" "$(ui_text 'Source: .*')" "Source: Disabled"
+  check_eq "D25 停用之后开关行的外框不变" "$(node_box "Enable custom notification icon" 0 click)" "$b0"
+  leave_discard
+  as settings put system font_scale 2.0; sleep 2
+  d25_two_x
+  as settings put system font_scale "${FONT0:-1.0}"; sleep 2
+  check_eq "D25 收尾：字体缩放回到开始前的值" "$(as settings get system font_scale | tr -d '\r')" "${FONT0:-1.0}"
+  SCENARIO_DONE=1
+}
+
 # ═══════════════ 备份 / 还原 / 报告 ═══════════════
 
 setup() {
@@ -1510,7 +1627,7 @@ want() {  # 场景是否要跑
 CLEANED=0
 if ! setup; then log "准备阶段失败，终止"; trap on_exit EXIT; restore; exit 1; fi
 trap on_exit EXIT
-for s in d1 d2 d3 d4 d5 d6 d6b d7 d8 d9 d10 d10b d11 d12 d13 d14 d15 d16 d17 d18 d19 d20 d21 d22 d23 d24; do
+for s in d1 d2 d3 d4 d5 d6 d6b d7 d8 d9 d10 d10b d11 d12 d13 d14 d15 d16 d17 d18 d19 d20 d21 d22 d23 d24 d25; do
   want "$s" || continue
   if [ "$DEVICE_DEAD" = "1" ]; then log "设备已经不接收点击，$s 不跑了"; continue; fi
   h=$(host_load); r="${h#*,}"

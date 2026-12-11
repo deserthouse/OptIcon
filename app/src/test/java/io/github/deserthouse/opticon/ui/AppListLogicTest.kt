@@ -1,7 +1,10 @@
 package io.github.deserthouse.opticon.ui
 
 import io.github.deserthouse.opticon.ui.screen.isVisibilityBlockedHeuristic
+import io.github.deserthouse.opticon.ui.screen.TitleBadge
 import io.github.deserthouse.opticon.ui.screen.parseVersionStage
+import io.github.deserthouse.opticon.ui.screen.shortBadgeText
+import io.github.deserthouse.opticon.ui.screen.titleBadge
 import io.github.deserthouse.opticon.ui.viewmodel.refreshWriteback
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -70,5 +73,40 @@ class AppListLogicTest {
         val updated = listOf("A", "B")
         val applied = refreshWriteback(snapshot, snapshot, updated)
         assertSame(updated, applied)
+    }
+
+    // ━━ 视觉审查 V05：顶栏版本徽章按实测宽度选内容 ━━
+
+    @Test
+    fun `full version when wordmark gap and badge fit`() {
+        assertEquals(TitleBadge.Full("v0.21.1-beta"), titleBadge("0.21.1-beta", availablePx = 300, wordmarkPx = 100, gapPx = 10, fullPx = 150, shortPx = 40))
+    }
+
+    @Test
+    fun `fitting exactly counts as fitting for both the full and the short badge`() {
+        assertEquals(TitleBadge.Full("v1.2.3"), titleBadge("1.2.3", 260, 100, 10, 150, 40))
+        assertEquals(TitleBadge.Short("v1.2"), titleBadge("1.2.3", 259, 100, 10, 150, 40))
+        assertEquals(TitleBadge.Short("v1.2"), titleBadge("1.2.3", 150, 100, 10, 150, 40))
+    }
+
+    @Test
+    fun `short stage label when only the short one fits`() {
+        assertEquals(TitleBadge.Short("Beta"), titleBadge("0.21.1-beta", 160, 100, 10, 150, 50))
+        assertEquals(TitleBadge.Short("RC"), titleBadge("0.21.1-rc.2", 160, 100, 10, 150, 50))
+        assertEquals(TitleBadge.Short("Alpha"), titleBadge("0.18.0-alpha.1", 160, 100, 10, 150, 50))
+    }
+
+    @Test
+    fun `no badge when even the short label does not fit`() {
+        assertEquals(TitleBadge.None, titleBadge("0.21.1-beta", 159, 100, 10, 150, 50))
+    }
+
+    @Test
+    fun `short label is the stage family for prereleases and major minor for stable`() {
+        assertEquals("Beta", shortBadgeText("0.21.1-beta"))
+        assertEquals("RC", shortBadgeText("0.18.0-rc.2"))
+        assertEquals("Alpha", shortBadgeText("0.18.0-alpha.1"))
+        assertEquals("v1.2", shortBadgeText("1.2.3"))
+        assertEquals("v1.0", shortBadgeText("1.0"))
     }
 }

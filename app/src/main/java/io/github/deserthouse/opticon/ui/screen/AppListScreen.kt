@@ -19,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -77,6 +78,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -91,8 +93,15 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.graphics.shapes.Morph
@@ -163,37 +172,71 @@ fun AppListScreen(
                 title = {
                     // Tap the title bar to jump back to the top.
                     // Q13：触控目标补足 48dp 下限（D5 四问④）——不撑高顶栏视觉
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.heightIn(min = 48.dp).clip(OptShapes.medium).clickable {
+                    // 视觉审查 V05（2026-12-11）：徽章显示什么按实测宽度定——字标、间距与完整版本放得下就照旧；
+                    // 放不下（大字体、窄屏）就只留阶段名，不再把「v0.21.1-beta」截成「v0.21.」丢了 beta。
+                    BoxWithConstraints(
+                        modifier = Modifier.clip(OptShapes.medium).clickable {
                             scope.launch { listState.animateScrollToItem(0) }
                         }
                     ) {
-                        Text(
-                            "OptIcon",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Serif
+                        val version = io.github.deserthouse.opticon.BuildConfig.VERSION_NAME
+                        val density = LocalDensity.current
+                        val fontFamilyResolver = LocalFontFamilyResolver.current
+                        val layoutDirection = LocalLayoutDirection.current
+                        val textMeasurer = rememberTextMeasurer()
+                        val wordmarkStyle = MaterialTheme.typography.headlineMedium.copy(
+                            fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif
                         )
-                        Spacer(Modifier.width(10.dp))
-                        // Q18+补课：stage 解析收敛为可测函数；rc 与 beta 同为预发布配色
-                        // （上游§9.6 一致性：应用内配色与 tag/Release.prerelease 一致，
-                        //  rc 不得用正式色）
-                        val stage = parseVersionStage(io.github.deserthouse.opticon.BuildConfig.VERSION_NAME)
-                        val (badgeBg, badgeFg) = when (stage) {
-                            "alpha" -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
-                            "beta", "rc" -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
-                            else -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
-                        }
-                        Surface(shape = OptShapes.small, color = badgeBg) {
-                            Text(
-                                "v${io.github.deserthouse.opticon.BuildConfig.VERSION_NAME}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = badgeFg,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        val badgeStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                        val gapPx = with(density) { 10.dp.roundToPx() }
+                        // 与徽章文字两侧的 padding(horizontal = 6.dp) 同一种取整：各边分别取整再相加
+                        val badgePaddingPx = with(density) { 6.dp.roundToPx() * 2 }
+                        val available = constraints.maxWidth
+                        val badge = remember(
+                            available, version, wordmarkStyle, badgeStyle, density, fontFamilyResolver,
+                            layoutDirection, textMeasurer, gapPx, badgePaddingPx
+                        ) {
+                            fun width(text: String, style: androidx.compose.ui.text.TextStyle) = textMeasurer.measure(
+                                AnnotatedString(text), style, density = density,
+                                fontFamilyResolver = fontFamilyResolver, layoutDirection = layoutDirection
+                            ).size.width
+                            titleBadge(
+                                version, available, width("OptIcon", wordmarkStyle), gapPx,
+                                width("v$version", badgeStyle) + badgePaddingPx,
+                                width(shortBadgeText(version), badgeStyle) + badgePaddingPx
                             )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            // 不给字标配 weight：这一行按内容收宽，点击区域与波纹范围和改动前一样
+                            Text("OptIcon", style = wordmarkStyle)
+                            Spacer(Modifier.width(10.dp))
+                            if (badge !is TitleBadge.None) {
+                                // Q18+补课：stage 解析收敛为可测函数；rc 与 beta 同为预发布配色
+                                // （上游§9.6 一致性：应用内配色与 tag/Release.prerelease 一致，
+                                //  rc 不得用正式色）
+                                val stage = parseVersionStage(version)
+                                val (badgeBg, badgeFg) = when (stage) {
+                                    "alpha" -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+                                    "beta", "rc" -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+                                    else -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                                }
+                                Surface(shape = OptShapes.small, color = badgeBg) {
+                                    Text(
+                                        badge.text,
+                                        style = badgeStyle,
+                                        color = badgeFg,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        // 短标签只说了阶段：完整版本留给读屏与关于页
+                                        modifier = Modifier
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            .semantics { contentDescription = "v$version" }
+                                    )
+                                }
+                            }
                         }
                     }
                 },
@@ -247,85 +290,91 @@ fun AppListScreen(
                     viewModel.applySearchAndFilter(state.apps, state.searchQuery, state.filterMode)
                 }
                 val grouped = remember(filtered) { viewModel.buildGroups(filtered) }
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    item(key = "hero") {
-                        if (searchActive || state.searchQuery.isNotEmpty()) {
-                            // C2: while searching, results belong on the first
-                            // screen — the dashboard (hero/slogan/stats) hides.
-                        } else Column {
-                            HeroStatusCard(
-                                active = state.lsposedActive,
-                                modifiedCount = state.apps.count { it.isUserModified },
-                                onClick = onNavigateToSettings
-                            )
-                            // D02（RB-4）：标语仅检查/异常态保留（异常才强调）；
-                            // 正常运行时让找应用成为主任务
-                            if (state.lsposedActive != true) {
-                                Text(
-                                    text = stringResource(R.string.about_slogan),
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontFamily = FontFamily.Serif,
-                                        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-                    if (state.isScanning) {
-                        item(key = "progress") {
-                            ScanProgressBar(
-                                progress = state.scanProgress,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                            )
-                        }
-                    }
-                    if (filtered.isEmpty() && !state.isScanning) {
-                        item(key = "empty") {
-                            EmptyState(
-                                searchQuery = state.searchQuery,
-                                // Q17：0 也可能是可见性完全阻断（而非真空空如也）——
-                                // 启发式来源=HyperOS 可见性修复遗产（q=1..2 时
-                                // system 可见数骤减），不得回退该修复
-                                visibilityBlocked = isVisibilityBlockedHeuristic(state.installedCount),
-                                onClearSearch = { viewModel.setSearchQuery("") },
-                                modifier = Modifier.fillParentMaxWidth()
-                            )
-                        }
-                    } else {
-                        grouped.forEach { (group, apps) ->
-                            // D02（RB-4）：空组不占整段标题
-                            if (apps.isEmpty()) return@forEach
-                            item(key = "header_${group.name}") {
-                                GroupHeader(group = group, count = apps.size)
-                            }
-                            items(apps, key = { it.packageName }) { entry ->
-                                ModernAppCard(
-                                    // E3: M3E reordering — filter/search switches
-                                    // glide instead of teleporting.
-                                    modifier = Modifier.animateItem(),
-                                    entry = entry,
-                                    onClick = { onNavigateToDetail(entry.packageName) },
-                                    onLongClick = {
-                                        // 新的剪贴板接口里写入是挂起函数：与提示共用一个协程，写完再提示
-                                        scope.launch {
-                                            clipboard.setClipEntry(
-                                                ClipEntry(android.content.ClipData.newPlainText("OptIcon", entry.packageName))
-                                            )
-                                            snackbarHostState.showSnackbar(packageNameCopiedText)
-                                        }
-                                    }
-                                )
-                            }
-                        }
-                    }
+                // 视觉审查 V04（2026-12-11）：结果整批变空、或从空变回来时，让列表整个换新——旧的应用项不再带着
+                // animateItem 的退出动画留在原地，空态提示就不会压在正在淡出的卡片与包名上。非空之间切换
+                // 不受影响，重排与进出的动画照旧。滚动位置在 listState 里，换新不丢。
+                val showEmpty = filtered.isEmpty() && !state.isScanning
+                key(showEmpty) {
+                  LazyColumn(
+                      state = listState,
+                      contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+                      modifier = Modifier.fillMaxSize()
+                  ) {
+                      item(key = "hero") {
+                          if (searchActive || state.searchQuery.isNotEmpty()) {
+                              // C2: while searching, results belong on the first
+                              // screen — the dashboard (hero/slogan/stats) hides.
+                          } else Column {
+                              HeroStatusCard(
+                                  active = state.lsposedActive,
+                                  modifiedCount = state.apps.count { it.isUserModified },
+                                  onClick = onNavigateToSettings
+                              )
+                              // D02（RB-4）：标语仅检查/异常态保留（异常才强调）；
+                              // 正常运行时让找应用成为主任务
+                              if (state.lsposedActive != true) {
+                                  Text(
+                                      text = stringResource(R.string.about_slogan),
+                                      style = MaterialTheme.typography.labelLarge.copy(
+                                          fontFamily = FontFamily.Serif,
+                                          fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+                                      ),
+                                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                      maxLines = 1,
+                                      overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                      modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
+                                  )
+                              }
+                          }
+                      }
+                      if (state.isScanning) {
+                          item(key = "progress") {
+                              ScanProgressBar(
+                                  progress = state.scanProgress,
+                                  modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                              )
+                          }
+                      }
+                      if (showEmpty) {
+                          item(key = "empty") {
+                              EmptyState(
+                                  searchQuery = state.searchQuery,
+                                  // Q17：0 也可能是可见性完全阻断（而非真空空如也）——
+                                  // 启发式来源=HyperOS 可见性修复遗产（q=1..2 时
+                                  // system 可见数骤减），不得回退该修复
+                                  visibilityBlocked = isVisibilityBlockedHeuristic(state.installedCount),
+                                  onClearSearch = { viewModel.setSearchQuery("") },
+                                  modifier = Modifier.fillParentMaxWidth()
+                              )
+                          }
+                      } else {
+                          grouped.forEach { (group, apps) ->
+                              // D02（RB-4）：空组不占整段标题
+                              if (apps.isEmpty()) return@forEach
+                              item(key = "header_${group.name}") {
+                                  GroupHeader(group = group, count = apps.size)
+                              }
+                              items(apps, key = { it.packageName }) { entry ->
+                                  ModernAppCard(
+                                      // E3: M3E reordering — filter/search switches
+                                      // glide instead of teleporting.
+                                      modifier = Modifier.animateItem(),
+                                      entry = entry,
+                                      onClick = { onNavigateToDetail(entry.packageName) },
+                                      onLongClick = {
+                                          // 新的剪贴板接口里写入是挂起函数：与提示共用一个协程，写完再提示
+                                          scope.launch {
+                                              clipboard.setClipEntry(
+                                                  ClipEntry(android.content.ClipData.newPlainText("OptIcon", entry.packageName))
+                                              )
+                                              snackbarHostState.showSnackbar(packageNameCopiedText)
+                                          }
+                                      }
+                                  )
+                              }
+                          }
+                      }
+                }
                 }
             }
         }
@@ -639,6 +688,37 @@ internal fun parseVersionStage(versionName: String): String =
     // 注意 substringBefore 的第二参是"未找到时的默认值"——传 "" 会把无点号的
     // 纯后缀（beta/rc）解析成空串落正式色（补课单测抓出的 Q18 实现缺陷）
     versionName.substringAfter('-', "").substringBefore('.')
+
+/** 顶栏上的版本徽章显示什么。 */
+internal sealed interface TitleBadge {
+    val text: String
+    data class Full(override val text: String) : TitleBadge
+    data class Short(override val text: String) : TitleBadge
+    data object None : TitleBadge { override val text: String get() = "" }
+}
+
+/** 徽章按实测宽度定（视觉审查 V05）：字标、间距与完整版本放得下就显示完整版本；放不下就只留短标签；
+ *  连短标签也放不下就不显示（完整版本在关于页）。字标永远不被挤压。单位都是像素。 */
+internal fun titleBadge(
+    versionName: String,
+    availablePx: Int,
+    wordmarkPx: Int,
+    gapPx: Int,
+    fullPx: Int,
+    shortPx: Int
+): TitleBadge = when {
+    wordmarkPx + gapPx + fullPx <= availablePx -> TitleBadge.Full("v$versionName")
+    wordmarkPx + gapPx + shortPx <= availablePx -> TitleBadge.Short(shortBadgeText(versionName))
+    else -> TitleBadge.None
+}
+
+/** 短标签：预发布用阶段名（Beta / RC / Alpha），正式版用「v主版本.次版本」。 */
+internal fun shortBadgeText(versionName: String): String {
+    val stage = parseVersionStage(versionName)
+    if (stage.isEmpty()) return "v" + versionName.split('.').take(2).joinToString(".")
+    // rc 是两个字母的缩写，按首字母大写会成了「Rc」
+    return if (stage == "rc") "RC" else stage.replaceFirstChar { it.uppercase() }
+}
 
 /** Q17（补课）：可见性阻断启发式（HyperOS 可见性修复遗产）——
  *  0..2 视为疑似阻断（0=完全阻断），≥3 视为正常。改判据必须同步更新注释与 HyperOS 案例。 */
