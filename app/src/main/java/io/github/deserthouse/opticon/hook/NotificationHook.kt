@@ -630,14 +630,7 @@ object NotificationHook : ShadeIconState.Host {
             val rowClass = classLoader.loadClass(
                 "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow"
             )
-            // AOSP 17 moved the notification behind EntryAdapter. Older builds return
-            // NotificationEntry directly. Both expose getSbn().
-            val getEntry = try {
-                rowClass.getMethod("getEntryAdapter")
-            } catch (_: NoSuchMethodException) {
-                rowClass.getMethod("getEntry")
-            }
-            val getSbn = getEntry.returnType.getMethod("getSbn")
+            val rowNotification = NotificationRowReader(rowClass)
             val method = Class.forName("com.android.internal.widget.CachingIconView")
                 .getDeclaredMethod("setImageIcon", Icon::class.java)
             xposed.hook(method).setId("opticon:CachingIconView.setImageIcon").intercept(
@@ -650,8 +643,7 @@ object NotificationHook : ShadeIconState.Host {
                             rowPackage = {
                                 var parent = view.parent
                                 while (parent != null && !rowClass.isInstance(parent)) parent = parent.parent
-                                val entry = parent?.let { getEntry.invoke(it) }
-                                (entry?.let { getSbn.invoke(it) } as? StatusBarNotification)?.packageName
+                                (parent?.let(rowNotification::read) as? StatusBarNotification)?.packageName
                             },
                         )
                     } catch (e: Throwable) {

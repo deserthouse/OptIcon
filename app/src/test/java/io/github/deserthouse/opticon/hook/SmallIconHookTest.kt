@@ -4,6 +4,7 @@ import android.graphics.drawable.Icon
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -11,6 +12,36 @@ class SmallIconHookTest {
     private class Image(val type: Int = Icon.TYPE_BITMAP)
     private class Payload(var small: Image = Image(), var extra: String? = null)
     private class Entry(var payload: Payload, val pkg: String = "demo.sender")
+
+    private class Adapter(val sbn: String)
+    private class AdaptedRow(private var mEntryAdapter: Adapter?) {
+        fun rebind(next: Adapter?) { mEntryAdapter = next }
+    }
+    private class PublicRow(val entryAdapter: Adapter)
+    private class LegacyEntry(private val mSbn: String)
+    private class LegacyRow(val entry: LegacyEntry)
+
+    @Test
+    fun `Android 17 inlined entry getter reads the current adapter each time`() {
+        val row = AdaptedRow(null)
+        val reader = NotificationRowReader(row.javaClass)
+        assertNull(reader.read(row))
+        row.rebind(Adapter("first"))
+        assertEquals("first", reader.read(row))
+        row.rebind(Adapter("second"))
+        assertEquals("second", reader.read(row))
+        row.rebind(null)
+        assertNull(reader.read(row))
+    }
+
+    @Test
+    fun `row reader accepts public and legacy layouts and rejects unknown layouts`() {
+        val api = PublicRow(Adapter("api"))
+        val old = LegacyRow(LegacyEntry("old"))
+        assertEquals("api", NotificationRowReader(api.javaClass).read(api))
+        assertEquals("old", NotificationRowReader(old.javaClass).read(old))
+        assertThrows(IllegalStateException::class.java) { NotificationRowReader(Any::class.java) }
+    }
 
     @Suppress("UNUSED_PARAMETER")
     private class Manager {

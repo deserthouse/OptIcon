@@ -5,6 +5,34 @@ import java.lang.reflect.Method
 import java.util.Collections
 import java.util.WeakHashMap
 
+/** Resolve the row layout once at registration. Optimized SystemUI builds can inline either
+ * getter, leaving just its backing field (e.g. mEntryAdapter on Android 17 CE2A.260420.019). */
+internal class NotificationRowReader(rowClass: Class<*>) {
+    private class Accessor(val type: Class<*>, val read: (Any) -> Any?)
+
+    private fun accessor(owner: Class<*>, getter: String, field: String): Accessor? {
+        try {
+            val method = owner.getMethod(getter)
+            return Accessor(method.returnType) { method.invoke(it) }
+        } catch (_: NoSuchMethodException) {
+            val member = try {
+                owner.getDeclaredField(field).apply { isAccessible = true }
+            } catch (_: NoSuchFieldException) {
+                return null
+            }
+            return Accessor(member.type, member::get)
+        }
+    }
+
+    private val entry = accessor(rowClass, "getEntryAdapter", "mEntryAdapter")
+        ?: accessor(rowClass, "getEntry", "mEntry")
+        ?: error("missing notification entry on ${rowClass.name}")
+    private val sbn = accessor(entry.type, "getSbn", "mSbn")
+        ?: error("missing status bar notification on ${entry.type.name}")
+
+    fun read(row: Any): Any? = entry.read(row)?.let(sbn.read)
+}
+
 /**
  * Small-icon callbacks share the same attribution rules. A notification key can survive many
  * updates, so remember the owner only for the actual Notification object seen in the entry.
