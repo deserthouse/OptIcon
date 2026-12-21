@@ -6,6 +6,8 @@
 
 ## 一、逐 hook 兼容性结论（模块 v0.6.9 hook 面 vs 37 源码）
 
+> **勘误（2026-12-22，[Issue #2](https://github.com/deserthouse/OptIcon/issues/2)）** 下表第 2、6、7 项及文末跨版本表只确认了目标方法存在。Android 17 [更新已有通知行](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-17.0.0_r1/packages/SystemUI/src/com/android/systemui/statusbar/notification/collection/inflation/NotificationRowBinderImpl.java#137)传入条目和布尔值，旧回调却只接受一个参数。恢复模板时读错了 `android.appInfo` 键，视图兜底也误读了非资源图标的包名。修复后按类型取唯一的通知条目，优先使用本次通知的归属，在行内核对资源归属后才通过新参数数组替换图标。回归时要用同一通知键连续更新，并核对实际显示的小图标。
+
 | # | Hook | 37 中的目标方法 | 签名 | 结论 |
 |---|---|---|---|---|
 | 1 | IconManager.createIcons BEFORE | `createIcons(NotificationEntry)` | 一致 | ✅ 兼容；17 创建 3 个 view（36 为 4），不影响 |

@@ -4,7 +4,9 @@ OptIcon 的发布说明唯一事实源——GitHub Release 正文从本文件提
 
 ## [Unreleased]
 
-（发布后的新改动记在这里；发版时把这一节改成版本号与日期。）
+### 修复
+
+- 修复 Android 17 上同一条通知更新后，下拉通知栏的小图标可能退回原图的问题。应用直接提供位图、数据或 URI 时也能按通知所属应用匹配图标，避免误用其他应用的资源包规则（[#2](https://github.com/deserthouse/OptIcon/issues/2)）。
 
 ## [0.21.2-beta] - 2026-12-12
 
