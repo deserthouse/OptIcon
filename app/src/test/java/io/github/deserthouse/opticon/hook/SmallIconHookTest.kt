@@ -10,7 +10,7 @@ import org.junit.Test
 
 class SmallIconHookTest {
     private class Image(val type: Int = Icon.TYPE_BITMAP)
-    private class Payload(var small: Image = Image(), var extra: String? = null)
+    private class Payload(var small: Image? = Image(), var extra: String? = null)
     private class Entry(var payload: Payload, val pkg: String = "demo.sender")
 
     private class Adapter(val sbn: String)
@@ -57,6 +57,8 @@ class SmallIconHookTest {
     private val baked = Image()
     private var enabled = true
     private var failWrite = false
+    private var beforeResolve: (() -> Unit)? = null
+    private var rulePresent = true
     private val owners = mutableListOf<String>()
     private val captured = mutableListOf<Image?>()
     private val writes = mutableListOf<Payload>()
@@ -67,7 +69,8 @@ class SmallIconHookTest {
         readIcon = { it.small },
         resolve = { pkg, _ ->
             owners += pkg
-            if (pkg == "demo.sender" || pkg == "demo.self") baked else null
+            beforeResolve?.let { beforeResolve = null; it() }
+            if (rulePresent && (pkg == "demo.sender" || pkg == "demo.self")) baked else null
         },
         writeIcon = { n, icon ->
             if (failWrite) error("write failed")
@@ -156,6 +159,81 @@ class SmallIconHookTest {
         recover(n)
         assertSame(baked, n.small)
         assertEquals(2, writes.size)
+    }
+
+    @Test
+    fun `recovery before creation and repeated creates capture only the real original`() {
+        val n = Payload(extra = "demo.sender")
+        val native = n.small
+        recover(n)
+        assertSame(baked, n.small)
+        repeat(2) { bind(true, Entry(n)) }
+        assertEquals(listOf(native, native), captured)
+        assertSame(baked, n.small)
+    }
+
+    @Test
+    fun `authoritative entry undoes a conflicting provisional write even without a rule`() {
+        for (sender in listOf("demo.other", "demo.self", "android")) {
+            val n = Payload(extra = "demo.sender")
+            val native = n.small
+            recover(n)
+            assertSame(baked, n.small)
+            bind(false, Entry(n, sender), false)
+            recover(n)
+            assertSame(native, n.small)
+        }
+    }
+
+    @Test
+    fun `a provisional write on an empty payload can be undone`() {
+        val n = Payload(null, "demo.sender")
+        recover(n)
+        assertSame(baked, n.small)
+        bind(true, Entry(n, "demo.other"))
+        assertNull(n.small)
+        assertNull(captured.single())
+    }
+
+    @Test
+    fun `a late provisional resolve cannot overwrite a newer authoritative miss`() {
+        val n = Payload(extra = "demo.sender")
+        val native = n.small
+        beforeResolve = { bind(false, Entry(n, "demo.other"), true) }
+        recover(n)
+        assertSame(native, n.small)
+        assertTrue(writes.isEmpty())
+        recover(n)
+        assertSame(native, n.small)
+    }
+
+    @Test
+    fun `external replacement during resolve wins and is captured on the next creation`() {
+        val n = Payload(extra = "demo.sender")
+        val fresh = Image(Icon.TYPE_RESOURCE)
+        beforeResolve = { n.small = fresh }
+        recover(n)
+        assertSame(fresh, n.small)
+        bind(true, Entry(n))
+        assertSame(fresh, captured.single())
+        assertSame(baked, n.small)
+    }
+
+    @Test
+    fun `same object update without a rule restores only a still owned icon`() {
+        val n = Payload()
+        val native = n.small
+        bind(true, Entry(n))
+        rulePresent = false
+        bind(false, Entry(n), true)
+        assertSame(native, n.small)
+        rulePresent = true
+        bind(false, Entry(n), false)
+        val fresh = Image()
+        n.small = fresh
+        bind(true, Entry(n, "demo.other"))
+        assertSame(fresh, n.small)
+        assertSame(fresh, captured.last())
     }
 
     @Test

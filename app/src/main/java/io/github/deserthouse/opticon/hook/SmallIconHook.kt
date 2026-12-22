@@ -2,7 +2,6 @@ package io.github.deserthouse.opticon.hook
 
 import android.graphics.drawable.Icon
 import java.lang.reflect.Method
-import java.util.Collections
 import java.util.WeakHashMap
 
 /** Resolve the row layout once at registration. Optimized SystemUI builds can inline either
@@ -43,7 +42,7 @@ internal class SmallIconHook<N : Any, I : Any>(
     private val enabled: () -> Boolean,
     private val readIcon: (N) -> I?,
     private val resolve: (String, I?) -> I?,
-    private val writeIcon: (N, I) -> Unit,
+    private val writeIcon: (N, I?) -> Unit,
     private val captureOriginal: (String, I?) -> Unit,
     private val warn: (String) -> Unit,
     private val note: (String) -> Unit,
@@ -58,8 +57,9 @@ internal class SmallIconHook<N : Any, I : Any>(
 
     // An entry is bound on the UI thread, builder recovery can run on a worker. Don't hold a
     // lock across icon loading. Keep no reference back to the notification or the entry.
-    private data class Binding<I>(val owner: String, val written: I?)
-    private val bindings = Collections.synchronizedMap(WeakHashMap<N, Binding<I>>())
+    // Each publication gets a distinct identity, even if the owner and artwork are unchanged.
+    private class Binding<I>(val owner: String, val original: I?, val written: I?, val fromEntry: Boolean)
+    private val bindings = WeakHashMap<N, Binding<I>>()
 
     private fun eligible(pkg: String?) = !pkg.isNullOrBlank() && pkg != modulePackage
 
@@ -75,11 +75,19 @@ internal class SmallIconHook<N : Any, I : Any>(
             if (!enabled()) return
             val entry = args.singleOrNull(entryClass::isInstance) ?: return
             val (pkg, n) = posted(entry) ?: return
-            bindings[n] = Binding(pkg, null)
+            val bound = synchronized(bindings) {
+                val current = readIcon(n)
+                val prior = bindings[n]?.takeIf { current != null && current === it.written }
+                val original = if (prior != null) prior.original else current
+                // Builder recovery can run first. Clear conflicting artwork even if the
+                // actual sender is excluded, has no rule, or fails during resolution.
+                if (prior != null && prior.owner != pkg) writeIcon(n, original)
+                Binding(pkg, original, prior?.takeIf { it.owner == pkg }?.written, true)
+                    .also { bindings[n] = it }
+            }
             if (!eligible(pkg)) return
-            val original = readIcon(n)
-            if (creating) captureOriginal(pkg, original)
-            replace(site, pkg, n, original)
+            if (creating) captureOriginal(pkg, bound.original)
+            replace(site, pkg, n, bound, bound.written ?: bound.original, bound.original)
         } catch (e: Throwable) {
             warn("$site replace: ${e.message}")
         }
@@ -89,25 +97,29 @@ internal class SmallIconHook<N : Any, I : Any>(
     fun onRecovered(n: N, applicationPackage: (N, String) -> String?) {
         try {
             if (!enabled()) return
-            val binding = bindings[n]
+            val (binding, current) = synchronized(bindings) { bindings[n] to readIcon(n) }
+            if (current != null && current === binding?.written) return
             // Only a fallback. Never turn arbitrary text from an extra into an icon path.
-            val pkg = binding?.owner ?: applicationPackage(n, "android.appInfo")
+            val pkg = binding?.takeIf { it.fromEntry }?.owner ?: applicationPackage(n, "android.appInfo")
                 ?.takeIf { it == "android" || IconFileName.isAppPackage(it) } ?: return
             if (!eligible(pkg)) return
-            val current = readIcon(n)
-            // A native bitmap is just as eligible as a resource. Only skip our own write.
-            if (current != null && current === binding?.written) return
-            replace("recoverBuilder", pkg, n, current)
+            replace("recoverBuilder", pkg, n, binding, current, current)
         } catch (e: Throwable) {
             warn("recoverBuilder hook: ${e.message}")
         }
     }
 
-    private fun replace(site: String, pkg: String, n: N, original: I?) {
-        val replacement = resolve(pkg, original) ?: return
-        writeIcon(n, replacement)
-        bindings[n] = Binding(pkg, replacement)
-        note("$site: $pkg -> setSmallIcon replaced")
+    private fun replace(site: String, pkg: String, n: N, observed: Binding<I>?, current: I?, original: I?) {
+        val replacement = resolve(pkg, original)
+        if (replacement == null && current === original) return
+        synchronized(bindings) {
+            // Resolution may block. A newer entry (even a miss) or a framework write wins.
+            if (bindings[n] !== observed || readIcon(n) !== current) return
+            val next = replacement ?: original
+            if (next !== current) writeIcon(n, next)
+            bindings[n] = Binding(pkg, original, replacement, observed?.fromEntry == true)
+        }
+        if (replacement != null) note("$site: $pkg -> setSmallIcon replaced")
     }
 
     /** Last resort for a prebuilt RemoteViews action in an attached notification row. */
