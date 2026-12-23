@@ -36,9 +36,9 @@ editor_saved() {  # 配置与文件两侧都要达到预期。不能把未加载
 }
 
 editor_recreate() {  # 后台回收后从同一张最近任务卡恢复，不能用 force-stop 或启动新任务代替
-  local name="$1" old now task again w h i
+  local name="$1" old now task recent again w h i
   old=$(as pidof "$PKG" | tr -d '\r')
-  task=$(editor_task)
+  task=$(editor_foreground_task)
   [[ "$old" =~ ^[0-9]+$ && "$task" =~ ^[0-9]+$ ]] || return 1
   as input keyevent HOME
   sleep 3
@@ -47,21 +47,30 @@ editor_recreate() {  # 后台回收后从同一张最近任务卡恢复，不能
     as pidof "$PKG" >/dev/null || break
     sleep 1
   done
-  check "$name 后台进程已退出，最近任务仍在" test "$(as pidof "$PKG" | tr -d '\r')" = "" -a "$(editor_task)" = "$task" || return 1
+  now=$(as pidof "$PKG" | tr -d '\r')
+  recent=$(editor_recent_task)
+  note "$name 后台回收" "前台任务 $task，最近任务 $recent，原进程 $old，回收后进程 ${now:-无}"
+  check "$name 后台进程已退出，最近任务仍在" test -z "$now" -a "$recent" = "$task" || return 1
   read -r w h <<< "$(screen_wh)"
   as input keyevent APP_SWITCH
   sleep 2
   as input tap "$((w/2))" "$((h*44/100))"
   wait_node "Enable custom notification icon" 0 30 >/dev/null && node_xy "$W_APP" >/dev/null || return 1
   now=$(as pidof "$PKG" | tr -d '\r')
-  again=$(editor_task)
+  again=$(editor_foreground_task)
   note "$name 任务与进程" "task $task → $again, pid $old → $now"
   check "$name 同一任务由新进程恢复原详情" test "$again" = "$task" -a -n "$now" -a "$old" != "$now" || return 1
   sleep 2
   shot "$name"
 }
-editor_task() {
-  as dumpsys activity recents | tr -d '\r' | grep -F ":$PKG}" | sed -n 's/.*Task{[^ ]* #\([0-9]*\) .*/\1/p' | head -1
+editor_foreground_task() {
+  as dumpsys activity activities | tr -d '\r' | grep -F " $PKG/" |
+    sed -n 's/^[[:space:]]*topResumedActivity=.* t\([0-9][0-9]*\)[ }].*/\1/p' | head -1
+}
+editor_recent_task() {
+  # 多轮冷启动后，mHiddenTasks 可能先列出一批同包名的历史任务。只认真正的最近任务卡。
+  as dumpsys activity recents | tr -d '\r' | grep -F ":$PKG}" |
+    sed -n 's/^[[:space:]]*\* Recent #[0-9][0-9]*: Task{[^ ]* #\([0-9][0-9]*\) .*/\1/p' | head -1
 }
 
 editor_off() {
