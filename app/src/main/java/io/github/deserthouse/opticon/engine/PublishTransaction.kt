@@ -31,7 +31,7 @@ object PublishTransaction {
     @Volatile
     private var coreRef: PublishCore? = null
     private val coreGuard = Any()
-    private fun coreOf(context: Context): PublishCore {
+    internal fun coreOf(context: Context): PublishCore {
         coreRef?.let { return it }
         synchronized(coreGuard) {
             coreRef?.let { return it }

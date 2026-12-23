@@ -21,7 +21,15 @@ import io.github.deserthouse.opticon.engine.IconTint
 import io.github.deserthouse.opticon.engine.MaterialIconRenderer
 import io.github.deserthouse.opticon.engine.RedrawParams
 import io.github.deserthouse.opticon.network.NetworkExecutor
+import io.github.deserthouse.opticon.R
+import io.github.deserthouse.opticon.engine.PublishTransaction
+import io.github.deserthouse.opticon.ui.session.EditorDrafts
 import io.github.deserthouse.opticon.ui.session.EditorSessionCore
+import io.github.deserthouse.opticon.ui.session.EditorSessionCore.SaveOutcome
+import io.github.deserthouse.opticon.ui.session.PreparedIcon
+import io.github.deserthouse.opticon.ui.session.SaveResult
+import io.github.deserthouse.opticon.ui.session.iconConfig
+import io.github.deserthouse.opticon.ui.session.saveEditorConfig
 import io.github.deserthouse.opticon.ui.state.AlgoSource
 import io.github.deserthouse.opticon.ui.state.AppDetailState
 import io.github.deserthouse.opticon.ui.state.FlatSource
@@ -48,7 +56,7 @@ import java.io.FileOutputStream
 
 class AppDetailViewModel(
     application: Application,
-    private val savedStateHandle: androidx.lifecycle.SavedStateHandle
+    savedStateHandle: androidx.lifecycle.SavedStateHandle
 ) : AndroidViewModel(application) {
 
     companion object {
@@ -61,54 +69,16 @@ class AppDetailViewModel(
     }
 
     private val _state = MutableStateFlow(AppDetailState())
-    private val _isDirty = MutableStateFlow(false)
-    val isDirty: StateFlow<Boolean> = _isDirty.asStateFlow()
+    private val session = EditorSessionCore()
+    private val drafts = EditorDrafts(_state, session, savedStateHandle)
+    val isDirty = drafts.isDirty
 
-    /** A05（F2-2）：草稿版本号——每次编辑递增。保存完成时仅当快照版本仍为
-     *  最新才清 dirty，保存期间的新编辑保持未保存状态。 */
-    // RB-1：三手工计数器收敛于 EditorSessionCore（revision/inputVersion/previewRound）
-    private val session = io.github.deserthouse.opticon.ui.session.EditorSessionCore()
-    private fun markDirty() {
-        session.touch()
-        _isDirty.value = true
-        persistDraft()
+    fun discardDraft() = drafts.discard()
+
+    private fun changeSource(change: (AppDetailState) -> AppDetailState) {
+        session.bumpInput() // 旧来源的异步结果不可覆盖新选择
+        drafts.edit(change)
     }
-
-    /**
-     * F02：草稿持久化到 SavedStateHandle——进程回收后重启可恢复未保存编辑。
-     * 只存 ID/参数等小值（Bitmap 不入 Bundle，按引用重建）。
-     * 保存成功或放弃时清除。
-     */
-    private fun persistDraft() {
-        val s = _state.value
-        savedStateHandle["draft_${s.packageName}"] = buildString {
-            append("v${session.revisionNow()}")
-            append("|${s.methodEnabled}")
-            append("|${s.strategy.name}")
-            append("|${s.assetSubStrategy?.name ?: ""}")
-            append("|${s.algoSource?.name ?: ""}")
-            append("|${s.selectedIconPack ?: ""}")
-            append("|${s.selectedPackIconDrawable ?: ""}")
-            append("|${s.customIconPath ?: ""}")
-            append("|${s.materialIconName ?: ""}")
-            append("|${s.emojiText ?: ""}")
-            append("|${s.redrawParams.scale}")
-            append("|${s.redrawParams.threshold}")
-            append("|${s.redrawParams.offsetX}")
-            append("|${s.redrawParams.offsetY}")
-            append("|${s.redrawParams.radius}")
-        }
-    }
-
-    /** F02：草稿清除（保存成功或用户放弃） */
-    private fun clearDraft() {
-        val pkg = _state.value.packageName
-        if (pkg.isNotBlank()) savedStateHandle.remove<Any>("draft_$pkg")
-    }
-
-    /** F02：从 SavedStateHandle 恢复草稿——返回 null=无草稿 */
-    private fun restoreDraft(pkg: String): String? =
-        savedStateHandle.get<String>("draft_$pkg")
 
     /** M4：当前 algo 来源图的输入分类（换图时自动分类+参数重置） */
     private val _algoInputClass = MutableStateFlow<IconRedrawEngine.InputClass?>(null)
@@ -126,18 +96,9 @@ class AppDetailViewModel(
     fun loadApp(packageName: String) {
         // C07（RB-3a）：幂等守卫内建于 EditorSessionCore——同 pkg 已激活即跳过
         if (!session.beginSession(packageName)) return
-        // K9（Z3）：主线程只做纯读（无迁移写）——迁移/校验在异步块经仓库完成
-        // R2-12：新会话统一重置位图族字段——防未来 detail→detail 导航时 B 应用
-        // 继承 A 的 PICP/自适应位图参与预览烘焙（当前导航模型不可达，防御性）
-        _state.update {
-            it.copy(
-                packageName = packageName,
-                methodEnabled = PreferenceManager.isMethodEnabled(packageName),
-                perfectIconsBitmap = null, adaptiveForeground = null, adaptiveBackground = null,
-                isAdaptiveIcon = null, previewBitmap = null,
-                previewState = EditorSessionCore.PreviewState.Missing, hitSource = HitSource.OTHER, hitSourceResolved = false
-            )
-        }
+        // 仓库快照与草稿一起就绪后再开放编辑，避免加载结果覆盖第一笔操作。
+        session.bumpInput()
+        _state.value = AppDetailState(packageName = packageName)
         viewModelScope.launch {
             val context = getApplication<Application>().applicationContext
             val app = withContext(Dispatchers.IO) {
@@ -170,58 +131,17 @@ class AppDetailViewModel(
             // A06（F1-2）：详情页快照经仓库单一出口——加载与保存消费同一表示，
             // legacy method_ 键在此处自动迁移。
             val saved = withContext(Dispatchers.IO) { AppIconConfigRepository.load(packageName) }
-
-            _state.update {
-                it.copy(
+            if (_state.value.packageName != packageName) return@launch
+            drafts.load(
+                _state.value.copy(
                     appName = app.appName, isSystemApp = app.isSystemApp,
-                    iconPacksLoaded = true,
-                    strategy = saved.strategy,
-                    customIconPath = saved.customIconPath,
-                    materialIconName = saved.materialIconName,
-                    emojiText = saved.emojiText,
+                    iconPacksLoaded = true, iconPacks = packs,
                     emojiUnlocked = PreferenceManager.isEmojiUnlocked(),
-                    redrawParams = saved.params,
-                    iconPacks = packs,
-                    assetSubStrategy = saved.assetSubStrategy ?: AssetSubStrategy.ADAPTIVE_DECOMPOSE,
-                    algoSource = saved.algoSource ?: AlgoSource.SELF,
-                    selectedIconPack = saved.iconPackPkg,
-                    selectedPackIconDrawable = saved.packDrawable,
                     colorOverride = io.github.deserthouse.opticon.engine.SharedIconStore.readColorOverride(packageName),
                     hasOriginalCaptured = io.github.deserthouse.opticon.engine.SharedIconStore.originalIconFile(packageName).exists()
-                )
-            }
-
-            // F02：进程回收后从 SavedStateHandle 恢复未保存草稿——
-            // 有草稿则覆盖 committed 值并置 dirty（用户看到与进程死亡前一致的编辑态）
-            val draftStr = restoreDraft(packageName)
-            if (draftStr != null) {
-                val parts = draftStr.split("|")
-                if (parts.size >= 15 && parts[0].startsWith("v")) {
-                    try {
-                        _state.update {
-                            it.copy(
-                                methodEnabled = parts[1].toBoolean(),
-                                strategy = runCatching { io.github.deserthouse.opticon.domain.IconStrategy.valueOf(parts[2]) }.getOrDefault(IconStrategy.FANKES),
-                                assetSubStrategy = runCatching { io.github.deserthouse.opticon.domain.AssetSubStrategy.valueOf(parts[3]) }.getOrDefault(AssetSubStrategy.ADAPTIVE_DECOMPOSE),
-                                algoSource = runCatching { io.github.deserthouse.opticon.domain.AlgoSource.valueOf(parts[4]) }.getOrDefault(AlgoSource.SELF),
-                                selectedIconPack = parts[5].ifBlank { null },
-                                selectedPackIconDrawable = parts[6].ifBlank { null },
-                                customIconPath = parts[7].ifBlank { null },
-                                materialIconName = parts[8].ifBlank { null },
-                                emojiText = parts[9].ifBlank { null },
-                                redrawParams = it.redrawParams.copy(
-                                    scale = parts[10].toFloat(),
-                                    threshold = parts[11].toInt(),
-                                    offsetX = parts[12].toFloat(),
-                                    offsetY = parts[13].toFloat(),
-                                    radius = parts[14].toFloat()
-                                )
-                            )
-                        }
-                        markDirty()
-                    } catch (_: Exception) { /* 恢复失败=当无草稿处理 */ }
-                }
-            }
+                ),
+                saved
+            )
 
             // T-B2：capturedOriginalInUse 自描述重建——抓取原图与上传同走资产仓
             // （内容寻址，路径不可区分），以资产字节与系统抓取原图逐字节比对判定；
@@ -230,7 +150,8 @@ class AppDetailViewModel(
             if (restored.strategy == IconStrategy.ALGORITHM &&
                 restored.algoSource == AlgoSource.LOCAL_FILE && restored.customIconPath != null
             ) {
-                val assetPath = restored.customIconPath!!
+                val assetPath = restored.customIconPath
+                val gen = session.inputNow()
                 viewModelScope.launch {
                     val same = withContext(Dispatchers.IO) {
                         runCatching {
@@ -240,24 +161,24 @@ class AppDetailViewModel(
                             asset.isFile && original.isFile && asset.readBytes().contentEquals(original.readBytes())
                         }.getOrDefault(false)
                     }
-                    if (same) _state.update { it.copy(capturedOriginalInUse = true) }
+                    if (same && session.isCurrentInput(gen)) _state.update { it.copy(capturedOriginalInUse = true) }
                 }
             }
 
             // R3-4(F03)：重进重建输入分类（元数据恢复）——微调面板按类渲染
             // 参数域，不重建会把透明边距类当默认类显示无效 threshold；
             // 只恢复分类，不触碰已保存参数
-            if (saved.enabled && saved.strategy == IconStrategy.ALGORITHM) {
-                val clsGen = session.bumpInput()
+            if (restored.methodEnabled && restored.strategy == IconStrategy.ALGORITHM) {
+                val clsGen = session.inputNow()
                 viewModelScope.launch {
                     val cls = withContext(Dispatchers.IO) {
-                        when (saved.algoSource) {
+                        when (restored.algoSource) {
                             AlgoSource.SELF -> appBitmap?.let { bmp ->
                                 val px = IntArray(bmp.width * bmp.height)
                                 bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
                                 IconRedrawEngine.classifyInput(px, bmp.width)
                             }
-                            AlgoSource.LOCAL_FILE -> decodeFileOrUri(getApplication(), saved.customIconPath ?: "")?.let { bmp ->
+                            AlgoSource.LOCAL_FILE -> decodeFileOrUri(getApplication(), restored.customIconPath ?: "")?.let { bmp ->
                                 val px = IntArray(bmp.width * bmp.height)
                                 bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
                                 IconRedrawEngine.classifyInput(px, bmp.width)
@@ -319,8 +240,7 @@ class AppDetailViewModel(
     }
 
     fun setStrategy(strategy: IconStrategy) {
-        markDirty()
-        _state.update { it.alignedTo(strategy) }
+        changeSource { it.alignedTo(strategy) }
         debouncePreview()
     }
 
@@ -332,8 +252,7 @@ class AppDetailViewModel(
         drawable: String?,
         picpBitmap: Bitmap? = null
     ) {
-        markDirty()
-        _state.update {
+        changeSource {
             val newPicp = picpBitmap ?: it.perfectIconsBitmap
             it.copy(
                 assetSubStrategy = sub,
@@ -376,22 +295,17 @@ class AppDetailViewModel(
             }
             if (!session.isCurrentInput(gen)) return@launch   // 过期结果丢弃
             _algoInputClass.value = cls
-            if (cls != null) {
-                _state.update { it.copy(redrawParams = autoParamsFor(cls)) }
-                debouncePreview()
-            }
         }
     }
 
-    /** T-B2：扁平来源列表的组合落点——一次 markDirty 完成策略+来源切换。
+    /** T-B2：扁平来源列表的组合落点——一次编辑 完成策略+来源切换。
      *  Upload/Picp/IconPack/MaterialLib/EmojiText 由 Screen 本地分发（launcher/
      *  选择器/弹层），此处只接直接落稿的四项；A3 竞态守卫按"组合动作=一次编辑"计。 */
     fun applyFlatSource(src: FlatSource) {
         when (src) {
             FlatSource.RulesLib -> setStrategy(IconStrategy.FANKES)
             FlatSource.AdaptiveDecompose -> {
-                markDirty()
-                _state.update {
+                changeSource {
                     it.copy(
                         assetSubStrategy = AssetSubStrategy.ADAPTIVE_DECOMPOSE,
                         selectedIconPack = null, selectedPackIconDrawable = null,
@@ -402,12 +316,12 @@ class AppDetailViewModel(
                 debouncePreview()
             }
             FlatSource.SelfIcon -> {
-                markDirty()
-                _state.update {
-                    it.copy(algoSource = AlgoSource.SELF, capturedOriginalInUse = false)
+                changeSource {
+                    it.copy(algoSource = AlgoSource.SELF, capturedOriginalInUse = false, redrawParams = RedrawParams())
                         .alignedTo(IconStrategy.ALGORITHM)
                 }
                 reclassifySelfInput()
+                debouncePreview()
             }
             FlatSource.CapturedOriginal -> useCapturedOriginal()
             else -> Unit // Screen 本地分发分支，不达此处
@@ -415,9 +329,8 @@ class AppDetailViewModel(
     }
 
     fun setMethodEnabled(enabled: Boolean) {
-        markDirty()
         // 拨开之后来源要重算：关着时字段是 DISABLED，不能照搬到「开关开着」的那一句上
-        _state.update { it.copy(methodEnabled = enabled, hitSourceResolved = it.hitSourceResolved && !enabled) }
+        drafts.edit { it.copy(methodEnabled = enabled, hitSourceResolved = it.hitSourceResolved && !enabled) }
         debouncePreview()
     }
 
@@ -488,14 +401,13 @@ class AppDetailViewModel(
             val (classified, stablePath) = result
             // Q3：素材确实导入成功才置脏——失败路径（含解码失败）不留假脏，
             // 离开时不再误弹「未保存更改」
-            markDirty()
             // U-1：扁平列表使上传可从任意策略触达——落稿进 ALGORITHM 域
-            _state.update {
-                it.copy(customIconPath = stablePath, algoSource = AlgoSource.LOCAL_FILE, capturedOriginalInUse = false)
+            drafts.edit {
+                it.copy(customIconPath = stablePath, algoSource = AlgoSource.LOCAL_FILE,
+                    capturedOriginalInUse = false, redrawParams = autoParamsFor(classified))
                     .alignedTo(IconStrategy.ALGORITHM)
             }
             _algoInputClass.value = classified
-            _state.update { it.copy(redrawParams = autoParamsFor(classified)) }
             debouncePreview()
         }
     }
@@ -513,9 +425,13 @@ class AppDetailViewModel(
             )
             return
         }
+        val gen = session.bumpInput()
         viewModelScope.launch {
-            val bytes = withContext(Dispatchers.IO) { originalFile.readBytes() }
-            val ref = AppIconAssetRepository.importAsset(getApplication(), bytes)
+            val ref = withContext(Dispatchers.IO) {
+                val bytes = runCatching { originalFile.readBytes() }.getOrNull() ?: return@withContext null
+                AppIconAssetRepository.importAsset(getApplication(), bytes)
+            }
+            if (!session.isCurrentInput(gen)) return@launch
             if (ref == null) {
                 _saveFeedback.value = getApplication<Application>().getString(
                     io.github.deserthouse.opticon.R.string.upload_decode_failed
@@ -527,7 +443,6 @@ class AppDetailViewModel(
     }
 
     private fun applyUploadedIconFromPath(path: String, fromCaptured: Boolean = false) {
-        markDirty()
         val gen = session.bumpInput()
         viewModelScope.launch {
             val classified = withContext(Dispatchers.IO) {
@@ -539,25 +454,23 @@ class AppDetailViewModel(
             }
             if (!session.isCurrentInput(gen)) return@launch
             // U-1：同上传链——抓取原图亦可从任意策略触达，落稿进 ALGORITHM 域
-            _state.update {
-                it.copy(customIconPath = path, algoSource = AlgoSource.LOCAL_FILE, capturedOriginalInUse = fromCaptured)
+            drafts.edit {
+                it.copy(customIconPath = path, algoSource = AlgoSource.LOCAL_FILE,
+                    capturedOriginalInUse = fromCaptured,
+                    redrawParams = classified?.let(::autoParamsFor) ?: it.redrawParams)
                     .alignedTo(IconStrategy.ALGORITHM)
             }
             _algoInputClass.value = classified
-            if (classified != null) {
-                _state.update { it.copy(redrawParams = autoParamsFor(classified)) }
-            }
             debouncePreview()
         }
     }
 
     fun setCustomIconPath(path: String?) {
-        markDirty()
-        _state.update { it.copy(customIconPath = path) }
+        drafts.edit { it.copy(customIconPath = path, redrawParams = if (path == null) it.redrawParams else RedrawParams()) }
+        debouncePreview()
         val gen = session.bumpInput()
         if (path == null) {
             _algoInputClass.value = null
-            debouncePreview()
             return
         }
         // M4 自动先行：换图即分类+自动参数重置（用户裁决的四条件之一）
@@ -573,10 +486,6 @@ class AppDetailViewModel(
             }
             if (!session.isCurrentInput(gen)) return@launch   // 过期结果丢弃
             _algoInputClass.value = cls
-            if (cls != null) {
-                _state.update { s -> s.copy(redrawParams = autoParamsFor(cls)) }
-                debouncePreview()
-            }
         }
     }
 
@@ -588,11 +497,10 @@ class AppDetailViewModel(
 
     /** 「恢复自动」：滑杆回到当前输入类的自动默认值 */
     fun restoreAutoParams() {
-        markDirty()
         // OI-13: no classification (SELF default) still restores — fall back to
         // the class-agnostic defaults instead of silently doing nothing.
         val cls = _algoInputClass.value
-        _state.update { it.copy(redrawParams = if (cls != null) autoParamsFor(cls) else RedrawParams()) }
+        drafts.edit { it.copy(redrawParams = if (cls != null) autoParamsFor(cls) else RedrawParams()) }
         debouncePreview()
     }
 
@@ -627,16 +535,16 @@ class AppDetailViewModel(
         }
     }
     fun setEmojiText(text: String?) {
-        markDirty()
-        _state.update { it.copy(emojiText = text) }
+        drafts.edit { it.copy(emojiText = text) }
         debouncePreview()
     }
     /**
      * T4-A：选择 Material 图标——UI 侧已把 ImageVector 渲染为 Bitmap（Compose
      * 依赖在选择点解决），此处持久化为资产文件 + 切源；bake 读文件重绘。
-     * T-B2：扁平列表可从任意策略进入——成功后策略域对齐 ALGORITHM（一次 markDirty）。
+     * T-B2：扁平列表可从任意策略进入——成功后策略域对齐 ALGORITHM（一次编辑）。
      */
     fun applyMaterialIcon(name: String, rendered: android.graphics.Bitmap) {
+        val gen = session.bumpInput()
         viewModelScope.launch {
             val ctx = getApplication<Application>()
             val ok = withContext(Dispatchers.IO) {
@@ -647,12 +555,12 @@ class AppDetailViewModel(
                     f.isFile
                 }.getOrDefault(false)
             }
+            if (!session.isCurrentInput(gen)) return@launch
             if (!ok) {
                 _saveFeedback.value = ctx.getString(io.github.deserthouse.opticon.R.string.save_failed)
                 return@launch
             }
-            markDirty()
-            _state.update {
+            drafts.edit {
                 it.copy(
                     materialIconName = name, algoSource = AlgoSource.MATERIAL_LIB,
                     capturedOriginalInUse = false
@@ -662,15 +570,14 @@ class AppDetailViewModel(
         }
     }
 
-    /** T-B2：Emoji 确认的组合落点——一次 markDirty 写字+切源+策略域对齐；
+    /** T-B2：Emoji 确认的组合落点——一次编辑 写字+切源+策略域对齐；
      *  空文本只清字不改源（沿用既有对话框语义）。 */
     fun applyEmojiText(text: String?) {
         if (text.isNullOrBlank()) {
             setEmojiText(null)
             return
         }
-        markDirty()
-        _state.update {
+        changeSource {
             it.copy(
                 emojiText = text, algoSource = AlgoSource.EMOJI_TEXT,
                 capturedOriginalInUse = false
@@ -680,29 +587,24 @@ class AppDetailViewModel(
     }
 
     fun setScale(v: Float) {
-        markDirty()
-        _state.update { it.copy(redrawParams = it.redrawParams.copy(scale = v.coerceIn(RedrawParams.SCALE_MIN, RedrawParams.SCALE_MAX))) }
+        drafts.edit { it.copy(redrawParams = it.redrawParams.copy(scale = v.coerceIn(RedrawParams.SCALE_MIN, RedrawParams.SCALE_MAX))) }
         debouncePreview()
     }
     fun setOffsetX(v: Float) {
-        markDirty()
-        _state.update { it.copy(redrawParams = it.redrawParams.copy(offsetX = v.coerceIn(-RedrawParams.OFFSET_MAX, RedrawParams.OFFSET_MAX))) }
+        drafts.edit { it.copy(redrawParams = it.redrawParams.copy(offsetX = v.coerceIn(-RedrawParams.OFFSET_MAX, RedrawParams.OFFSET_MAX))) }
         debouncePreview()
     }
     fun setOffsetY(v: Float) {
-        markDirty()
-        _state.update { it.copy(redrawParams = it.redrawParams.copy(offsetY = v.coerceIn(-RedrawParams.OFFSET_MAX, RedrawParams.OFFSET_MAX))) }
+        drafts.edit { it.copy(redrawParams = it.redrawParams.copy(offsetY = v.coerceIn(-RedrawParams.OFFSET_MAX, RedrawParams.OFFSET_MAX))) }
         debouncePreview()
     }
     fun setThreshold(v: Int) {
-        markDirty()
         // R2-02：与滑杆/引擎同域（10..150）
-        _state.update { it.copy(redrawParams = it.redrawParams.copy(threshold = v.coerceIn(io.github.deserthouse.opticon.engine.RedrawParams.THRESHOLD_MIN, io.github.deserthouse.opticon.engine.RedrawParams.THRESHOLD_MAX))) }
+        drafts.edit { it.copy(redrawParams = it.redrawParams.copy(threshold = v.coerceIn(io.github.deserthouse.opticon.engine.RedrawParams.THRESHOLD_MIN, io.github.deserthouse.opticon.engine.RedrawParams.THRESHOLD_MAX))) }
         debouncePreview()
     }
     fun setRadius(v: Float) {
-        markDirty()
-        _state.update { it.copy(redrawParams = it.redrawParams.copy(radius = v.coerceIn(0f, RedrawParams.RADIUS_MAX))) }
+        drafts.edit { it.copy(redrawParams = it.redrawParams.copy(radius = v.coerceIn(0f, RedrawParams.RADIUS_MAX))) }
         debouncePreview()
     }
 
@@ -725,185 +627,73 @@ class AppDetailViewModel(
     val saveState: StateFlow<SaveState> = _saveState.asStateFlow()
 
     fun saveConfig(requestLeaveAfter: Boolean = false) {
-        if (_saveState.value == SaveState.Saving) return
-        val s = _state.value; val pkg = s.packageName
-        val savedRevision = session.saveStarted()
+        val s = _state.value
+        if (!s.iconPacksLoaded || _saveState.value == SaveState.Saving) return
+        val next = s.iconConfig()
+        val revision = drafts.startSave()
         _saveState.value = SaveState.Saving
         viewModelScope.launch {
             val ctx = getApplication<Application>().applicationContext
-            // C11（X8）：字符串比较识别"是否已有反馈"不可靠——改显式标记
-            var feedbackSet = false
-            var ok = true
-            try {
-
-            // V06（Y1a）：完整提交流水线（含旧快照读取=一致性边界）与启动恢复
-            // 经 PublishCoordinator 互斥——恢复不再能在保存阶段之间插入
-            io.github.deserthouse.opticon.engine.publish.PublishCoordinator.withPipeline("save-enabled") {
-            if (s.methodEnabled) {
-                // A01（F1-3）：任何已提交数据被改动前固定旧配置快照——失败回滚
-                // 的对象是磁盘上的已提交值，不是本次草稿值。
-                val old = withContext(Dispatchers.IO) { AppIconConfigRepository.load(pkg) }
-                val newConfig = stateToConfig(s, enabled = true)
-                val bakeResult = withContext(Dispatchers.IO) { bakeCurrentState(ctx, s) }
-                if (bakeResult.bitmap == null) {
-                    // 守卫拒绝：不发布、不提交配置，诚实引导换源（M4 条件四）
-                    ok = false
-                    val guardHit = bakeResult.detail?.startsWith("redraw guard") == true ||
-                        bakeResult.detail?.startsWith("self-filter guard") == true ||
-                        bakeResult.detail?.startsWith("reserve guard") == true
-                    feedbackSet = true
-                        _saveFeedback.value = ctx.getString(
-                        if (guardHit) io.github.deserthouse.opticon.R.string.save_blocked_guard
-                        else io.github.deserthouse.opticon.R.string.save_blocked_no_icon
-                    )
-                } else {
-                    // 发布管线（全 IO，A08）：prepare → record → publish → 提交配置 → complete。
-                    // 配置在发布确认之后才提交；失败按阶段补偿并恢复完整旧配置。
-                    val failStage: String? = withContext(Dispatchers.IO) {
-                        val op = io.github.deserthouse.opticon.engine.PublishTransaction.prepare(
-                            ctx, pkg, bakeResult.bitmap!!, old.toJson(), newConfig.toJson()
-                        ) ?: return@withContext "prepare"
-                        if (!io.github.deserthouse.opticon.engine.PublishTransaction.recordIntent(ctx, op)) {
-                            // K10（Z1a）：record 失败也走补偿——幂等清理已写的私有残留
-                            io.github.deserthouse.opticon.engine.PublishTransaction.compensate(ctx, op)
-                            return@withContext "record"
-                        }
-                        if (!io.github.deserthouse.opticon.engine.PublishTransaction.publish(ctx, op)) {
-                            val compensated = io.github.deserthouse.opticon.engine.PublishTransaction.compensate(ctx, op)
-                            if (compensated) {
-                                // 双保险：回写完整旧配置（本流程未先写配置，等值防御）
-                                val rolled = AppIconConfigRepository.save(old)
-                                // K1（Z1a）：补偿成功即清账——残留记录会在重启时回滚后继
-                                // 成功保存（K1 触发链）；配置回滚失败则留 Partial 待收敛
-                                if (rolled) io.github.deserthouse.opticon.engine.PublishTransaction.complete(ctx, op)
-                                if (rolled) "publish" else "partial"
+            var source = HitSource.DISABLED
+            var failure = R.string.save_failed
+            var cleanupOk = true
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    saveEditorConfig(
+                        next, PublishTransaction.coreOf(ctx),
+                        AppIconConfigRepository::load, AppIconConfigRepository::save,
+                        prepareIcon = { old ->
+                            val baked = bakeCurrentState(ctx, s)
+                            val bitmap = baked.bitmap
+                            if (bitmap == null) {
+                                val guard = baked.detail?.let {
+                                    it.startsWith("redraw guard") || it.startsWith("self-filter guard") ||
+                                        it.startsWith("reserve guard")
+                                } == true
+                                failure = if (guard) R.string.save_blocked_guard else R.string.save_blocked_no_icon
+                                null
                             } else {
-                                "partial" // 补偿也失败 → 记录保留，重启恢复收敛
+                                source = baked.source
+                                PublishTransaction.prepare(ctx, next.pkg, bitmap, old.toJson(), next.toJson())
+                                    ?.let { PreparedIcon(it, baked.detail ?: "saved") }
                             }
-                        } else if (!AppIconConfigRepository.save(newConfig)) {
-                            io.github.deserthouse.opticon.engine.PublishTransaction.compensate(ctx, op)
-                            "commit"
-                        } else {
-                            // RB-1c：meta 归事务核管辖（baked/ 单一所有权）
-                            io.github.deserthouse.opticon.engine.PublishTransaction.complete(ctx, op, bakeResult.detail ?: "saved")
-                            // RB-2：旧素材不再被引用即回收（草稿仍引用则保留）
-                            val oldAsset = old.customIconPath
-                            if (oldAsset != null && oldAsset != newConfig.customIconPath &&
-                                _state.value.customIconPath != oldAsset) {
-                                AppIconAssetRepository.sweepIfUnreferenced(ctx, oldAsset)
+                        },
+                        afterCommit = { old ->
+                            if (!next.enabled) {
+                                cleanupOk = runCatching { deleteBaked(next.pkg) }.getOrDefault(false)
+                            } else {
+                                val asset = old.customIconPath
+                                if (asset != null && asset != next.customIconPath && _state.value.customIconPath != asset) {
+                                    AppIconAssetRepository.sweepIfUnreferenced(ctx, asset)
+                                }
                             }
-                            null
                         }
-                    }
-                    if (failStage == null && session.revisionNow() == savedRevision) {
-                        // C01：保存期间有新编辑时不回写——草稿字段（开关/来源等）优先于已提交快照
-                        _state.update { it.copy(methodEnabled = true, hitSource = bakeResult.source, hitSourceResolved = true) }
-                        clearDraft()
-                    } else if (failStage == null) {
-                        _state.update { it.copy(hitSource = bakeResult.source, hitSourceResolved = true) } // 仅更新来源显示，不动开关草稿
-                        clearDraft()
-                    } else {
-                        ok = false
-                        feedbackSet = true
-                            _saveFeedback.value = ctx.getString(
-                            if (failStage == "partial") io.github.deserthouse.opticon.R.string.save_recovery_pending
-                            else io.github.deserthouse.opticon.R.string.save_failed
-                        )
-                    }
+                    )
                 }
-            } else {
-                // 关闭路径（R3-1/F01 重构）：与启用同构的可恢复移除事务——
-                // journal 先行（快照旧交付+登记 disabled 配置）→ 移除交付 →
-                // 配置提交 → 清账；任一步失败可回滚旧产物，不再"先删后败无补偿"
-                val old = AppIconConfigRepository.load(pkg)
-                val newConfig = stateToConfig(s, enabled = false)
-                var failStage: String? = null
-                io.github.deserthouse.opticon.engine.publish.PublishCoordinator.withPipeline("save-disabled") {
-                    val op = io.github.deserthouse.opticon.engine.PublishTransaction.prepareRemoval(
-                        ctx, pkg, old.toJson(), newConfig.toJson()
-                    ) ?: run { failStage = "prepare"; return@withPipeline }
-                    if (!io.github.deserthouse.opticon.engine.PublishTransaction.recordIntent(ctx, op)) {
-                        failStage = "record"; return@withPipeline
-                    }
-                    if (!io.github.deserthouse.opticon.engine.PublishTransaction.publishRemoval(ctx, op)) {
-                        val compensated = io.github.deserthouse.opticon.engine.PublishTransaction.compensate(ctx, op)
-                        if (compensated) {
-                            val rolled = AppIconConfigRepository.save(old)
-                            if (rolled) io.github.deserthouse.opticon.engine.PublishTransaction.complete(ctx, op)
-                            failStage = if (rolled) "publish" else "partial"
-                        } else failStage = "partial"
-                    } else if (!AppIconConfigRepository.save(newConfig)) {
-                        io.github.deserthouse.opticon.engine.PublishTransaction.compensate(ctx, op)
-                        failStage = "commit"
-                    } else {
-                        io.github.deserthouse.opticon.engine.PublishTransaction.complete(ctx, op)
-                        // 已确认关闭：私有 baked 产物/meta 清理（尽力而为，失败只提示
-                        // 不推翻关闭——共享位已删，运行端已回落规则库/原生）
-                        val cleanupOk = withContext(Dispatchers.IO) { deleteBaked(pkg) }
-                        if (!cleanupOk) {
-                            feedbackSet = true
-                            _saveFeedback.value = ctx.getString(io.github.deserthouse.opticon.R.string.save_disable_cleanup_failed)
-                        }
-                        if (session.revisionNow() == savedRevision) {
-                            _state.update { it.copy(methodEnabled = false, hitSource = HitSource.DISABLED) }
-                        }
-                    }
-                }
-                when (failStage) {
-                    "partial" -> { ok = false; feedbackSet = true
-                        _saveFeedback.value = ctx.getString(io.github.deserthouse.opticon.R.string.save_recovery_pending) }
-                    null -> {}
-                    else -> { ok = false; feedbackSet = true
-                        _saveFeedback.value = ctx.getString(io.github.deserthouse.opticon.R.string.save_failed) }
-                }
-            } // if (s.methodEnabled) end
-            } // V06: PublishCoordinator.withPipeline end
-
-            if (ok) {
-                // C01（RB-1）：保存结算收敛于 EditorSessionCore——新草稿在场时
-                // 不清 dirty、不自动离开、不覆盖草稿字段
-                when (session.resolveSaveCompletion(savedRevision, ok = true, requestLeaveAfter = requestLeaveAfter)) {
-                    io.github.deserthouse.opticon.ui.session.EditorSessionCore.SaveOutcome.SavedStayDirty -> {
-                        _isDirty.value = true
-                        _saveState.value = SaveState.Saved
-                        if (!feedbackSet) {
-                            _saveFeedback.value = ctx.getString(io.github.deserthouse.opticon.R.string.save_partial_newer_draft)
-                        }
-                    }
-                    io.github.deserthouse.opticon.ui.session.EditorSessionCore.SaveOutcome.SavedExit -> {
-                        _isDirty.value = false
-                        _saveState.value = SaveState.SavedAndExit
-                        if (!feedbackSet) {
-                            _saveFeedback.value = ctx.getString(io.github.deserthouse.opticon.R.string.config_saved)
-                        }
-                    }
-                    else -> {
-                        _isDirty.value = false
-                        _saveState.value = SaveState.Saved
-                        if (!feedbackSet) {
-                            _saveFeedback.value = ctx.getString(
-                                if (s.methodEnabled) io.github.deserthouse.opticon.R.string.config_saved
-                                else io.github.deserthouse.opticon.R.string.config_saved_disabled
-                            )
-                        }
-                    }
-                }
-            } else {
-                session.resolveSaveCompletion(savedRevision, ok = false, requestLeaveAfter = false)
-                _isDirty.value = true
-                _saveState.value = SaveState.Failed
-            }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                // U-5：未预期异常（如发布目录 IO 失败）不得把 saveState 永久留在
-                // Saving——那会吞掉此后所有保存点击（入口 guard 直接 return）。
-                // 结算为 Failed 并反馈，保存入口保持可用。
-                ok = false
-                feedbackSet = true
-                _saveFeedback.value = ctx.getString(io.github.deserthouse.opticon.R.string.save_failed)
-                io.github.deserthouse.opticon.util.TraceLogger.e(TAG, "saveConfig: unexpected failure", e)
-            } finally {
-                if (_saveState.value == SaveState.Saving) _saveState.value = SaveState.Failed
+                TraceLogger.e(TAG, "saveConfig: unexpected failure", e)
+                SaveResult.FAILED
             }
+
+            val outcome = drafts.finishSave(next, revision, result == SaveResult.SAVED, requestLeaveAfter)
+            if (outcome == SaveOutcome.Saved || outcome == SaveOutcome.SavedExit) {
+                _state.update { it.copy(hitSource = source, hitSourceResolved = true) }
+            }
+            _saveState.value = when (outcome) {
+                SaveOutcome.Failed -> SaveState.Failed
+                SaveOutcome.SavedExit -> SaveState.SavedAndExit
+                else -> SaveState.Saved
+            }
+            _saveFeedback.value = ctx.getString(when {
+                result == SaveResult.RECOVERY_PENDING -> R.string.save_recovery_pending
+                result == SaveResult.FAILED -> failure
+                !cleanupOk -> R.string.save_disable_cleanup_failed
+                outcome == SaveOutcome.SavedStayDirty -> R.string.save_partial_newer_draft
+                next.enabled -> R.string.config_saved
+                else -> R.string.config_saved_disabled
+            })
         }
     }
 
@@ -948,20 +738,10 @@ class AppDetailViewModel(
         }
     }
 
-    /** RB-1b（架构前置⑤）：草稿 → 已提交配置的唯一构造映射（原三处重复收敛）。 */
-    private fun stateToConfig(s: AppDetailState, enabled: Boolean): io.github.deserthouse.opticon.data.AppIconConfig =
-        io.github.deserthouse.opticon.data.AppIconConfig(
-            pkg = s.packageName, enabled = enabled, strategy = s.strategy,
-            assetSubStrategy = s.assetSubStrategy, algoSource = s.algoSource,
-            iconPackPkg = s.selectedIconPack, packDrawable = s.selectedPackIconDrawable,
-            customIconPath = s.customIconPath, materialIconName = s.materialIconName,
-            emojiText = s.emojiText, params = s.redrawParams
-        )
-
     private fun bakeCurrentState(context: android.content.Context, s: AppDetailState): IconEngine.BakeResult {
         // A3（阶段 3）：统一烘焙入口——预览与保存共用同一生产路径。
         // VM 只负责从 UI 状态构造 config + inputs；引擎负责全部处理。
-        val config = stateToConfig(s, enabled = s.methodEnabled)
+        val config = s.iconConfig()
         val inputs = io.github.deserthouse.opticon.engine.BakeInputs(
             adaptiveForeground = s.adaptiveForeground,
             perfectIconsBitmap = s.perfectIconsBitmap,
@@ -988,7 +768,6 @@ class AppDetailViewModel(
         val meta = File(bakeDir(), "$pkg.meta")
         val private1 = if (png.exists()) runCatching { png.delete() }.getOrDefault(false) else true
         val private2 = if (meta.exists()) runCatching { meta.delete() }.getOrDefault(false) else true
-        io.github.deserthouse.opticon.engine.SharedIconStore.deleteIcon(getApplication(), pkg)
         val sharedGone = !io.github.deserthouse.opticon.engine.SharedIconStore.iconFile(pkg).exists()
         return sharedGone && private1 && private2
     }

@@ -158,12 +158,12 @@ fun AppDetailScreen(
             text = { Text(stringResource(R.string.unsaved_body)) },
             confirmButton = {
                 TextButton(
-                    enabled = saveState != SaveState.Saving,
+                    enabled = state.iconPacksLoaded && saveState != SaveState.Saving,
                     onClick = { showUnsavedDialog = false; viewModel.saveConfig(requestLeaveAfter = true) }
                 ) { Text(stringResource(R.string.unsaved_save), fontWeight = FontWeight.Medium) }
             },
             dismissButton = {
-                TextButton(onClick = { showUnsavedDialog = false; onNavigateBack() }) {
+                TextButton(onClick = { showUnsavedDialog = false; viewModel.discardDraft(); onNavigateBack() }) {
                     Text(stringResource(R.string.unsaved_discard), color = MaterialTheme.colorScheme.error)
                 }
             }
@@ -198,7 +198,7 @@ fun AppDetailScreen(
                         onClick = { viewModel.saveConfig() },
                         // A07（F2-3）：关闭也是一种需要提交的配置变化——按钮可用性
                         // 只看保存忙碌态，不看开关值
-                        enabled = saveState != SaveState.Saving
+                        enabled = state.iconPacksLoaded && saveState != SaveState.Saving
                     ) {
                         if (saveState == SaveState.Saving) {
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -234,7 +234,10 @@ fun AppDetailScreen(
                     // Role.Switch; the trailing Switch is display-only.
                     Row(
                         Modifier.fillMaxWidth()
-                            .toggleable(value = state.methodEnabled, role = androidx.compose.ui.semantics.Role.Switch) { viewModel.setMethodEnabled(it) }
+                            .toggleable(
+                                value = state.methodEnabled, enabled = state.iconPacksLoaded,
+                                role = androidx.compose.ui.semantics.Role.Switch
+                            ) { viewModel.setMethodEnabled(it) }
                             .padding(vertical = 4.dp),
                         Arrangement.SpaceBetween, Alignment.CenterVertically
                     ) {
@@ -245,7 +248,7 @@ fun AppDetailScreen(
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Switch(state.methodEnabled, onCheckedChange = null)
+                        Switch(state.methodEnabled, onCheckedChange = null, enabled = state.iconPacksLoaded)
                     }
                     if (!state.methodEnabled) {
                         Text(stringResource(R.string.detail_enable_hint), style = MaterialTheme.typography.bodySmall,
