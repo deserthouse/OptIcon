@@ -15,12 +15,13 @@ object IconFileName {
 
     fun isIconFile(fileName: String): Boolean = ICON_SUFFIXES.any { fileName.endsWith(it) }
 
+    internal fun isAppPackage(name: String): Boolean =
+        '.' in name && name.split('.').all { SEGMENT.matches(it) }
+
     /** 文件名 → 包名；不是图标文件，或去掉后缀不像包名时为 null。 */
     fun packageOf(fileName: String): String? {
         if (!isIconFile(fileName)) return null
         val base = ICON_SUFFIXES.first { fileName.endsWith(it) }.let { fileName.removeSuffix(it) }
-        val segments = base.split('.')
-        if (segments.size < 2) return null
-        return if (segments.all { SEGMENT.matches(it) }) base else null
+        return base.takeIf(::isAppPackage)
     }
 }

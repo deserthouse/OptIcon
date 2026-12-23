@@ -1,16 +1,19 @@
 package io.github.deserthouse.opticon.hook
 
 import android.app.Notification
-import android.graphics.drawable.Drawable
 import android.content.ContentResolver
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.FileObserver
 import android.service.notification.StatusBarNotification
 import android.util.LruCache
+import android.view.View
+import androidx.core.os.BundleCompat
 import io.github.deserthouse.opticon.engine.SharedIconStore
 import io.github.deserthouse.opticon.util.TraceLogger
 import io.github.libxposed.api.XposedInterface
@@ -20,18 +23,9 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * NotificationHook — per-package baked icon interception
  *
- * Strategy: hook Notification.getSmallIcon() and return a replacement icon
- * read from the module's filesDir. NO bulk JSON loading, NO Binder IPC.
- *
- * Icon sources (checked in order):
- *   1. baked/{pkg}.png  — user's per-app custom icon (any strategy)
- *   2. fankes_cache/{pkg}.png — Fankes rules library icon
- *
- * File permissions: UI sets baked/ and fankes_cache/ dirs to world-traversable
- * + world-readable, individual PNGs world-readable. SystemUI (UID 1000) can
- * read them directly via createPackageContext.
- *
- * Master switch: reads filesDir/master_switch file (world-readable).
+ * The entry supplies the sender on creation and updates. Recovered notification
+ * templates and status bar views may bind separately. See loadIconForPackage for
+ * the shared directory, rule cache and legacy fallback order.
  *
  * Hot reload of settings:
  *   - master_switch: re-checked via rate-limited mtime stat (every 3s max)
@@ -138,9 +132,9 @@ object NotificationHook : ShadeIconState.Host {
 
         Thread({ initHook() }, "OptIconNotifHook-Init").start()
 
-        hookCreateIcons(xposed, classLoader)
-        hookUpdateIcons(xposed, classLoader)
-        hookCachingIconView(xposed)
+        hookEntryIcons(xposed, classLoader, "createIcons")
+        hookEntryIcons(xposed, classLoader, "updateIcons")
+        hookCachingIconView(xposed, classLoader)
         hookRecoverBuilder(xposed)
         hookGetIconDescriptor(xposed, classLoader)
         hookStatusBarIconViewSet(xposed, classLoader)
@@ -544,29 +538,21 @@ object NotificationHook : ShadeIconState.Host {
         else -> readColorMode() == "force_mono"
     }
 
-    /** #19 single replacement entry for every hook site: baked icon first,
-     *  else (#13) grayscale of the original when the color policy demands
-     *  mono, else null = leave the original untouched. All 7 replacement
-     *  paths (createIcons/updateIcons/getSmallIcon/CachingIconView/
-     *  recoverBuilder/StatusBarIconView.set/getIconDescriptor) route through
-     *  here so a policy change can never be applied by some paths and
-     *  missed by others (the exact bug class this consolidation removes). */
-    private fun resolveReplacementIcon(pkg: String, original: Drawable?): Icon? {
+    // Don't open an app's URI on the SystemUI thread for a baked hit or a pass-through.
+    private fun resolveReplacementIcon(pkg: String, original: Icon?): Icon? {
         loadIconForPackage(pkg)?.let { return Icon.createWithBitmap(it) }
         if (!colorPolicyWantsMono(pkg)) return null
         // readColorOverride's mtime stamp re-reads whenever the override file
         // changes (including deletion, which changes the dir scan), so cache
         // entries can't outlive their policy — no explicit invalidation needed.
         monoIconCache[pkg]?.let { return it }
-        val gray = original?.let { ComplianceDetector.toGrayscaleBitmap(it) } ?: return null
+        val gray = iconDrawableOf(original)?.let { ComplianceDetector.toGrayscaleBitmap(it) } ?: return null
         val icon = Icon.createWithBitmap(gray)
         monoIconCache[pkg] = icon
         return icon
     }
 
-    // Mono-path result cache: getSmallIcon fires on every row bind, so the
-    // grayscale must not re-render per call. Invalidated by the policy-file
-    // stamp checks above; a fresh bake wins anyway (checked before cache).
+    // Reuse grayscale output across row binds. A fresh bake always takes precedence.
     private val monoIconCache = java.util.concurrent.ConcurrentHashMap<String, Icon>()
 
     private val setSmallIconMethod: java.lang.reflect.Method by lazy {
@@ -581,9 +567,31 @@ object NotificationHook : ShadeIconState.Host {
         icon?.loadDrawable(app)
     } catch (_: Exception) { null }
 
-    private fun iconDrawableOf(n: android.app.Notification?): Drawable? = iconDrawableOf(n?.smallIcon)
+    private val smallIcons = SmallIconHook<Notification, Icon>(
+        modulePackage = MODULE_PKG,
+        enabled = {
+            maybeRefreshMasterSwitch()
+            initialized && masterEnabled
+        },
+        readIcon = { it.smallIcon },
+        resolve = ::resolveReplacementIcon,
+        writeIcon = { n, icon -> setSmallIconMethod.invoke(n, icon) },
+        captureOriginal = { pkg, original ->
+            // Capture the original on the hook thread, before replacing it. Disk IO and
+            // rendering stay off the SystemUI main thread.
+            complianceExecutor.execute {
+                try {
+                    ComplianceDetector.evaluateAndReport(SHARED_ICON_DIR, original, pkg)
+                } catch (e: Throwable) {
+                    TraceLogger.w(TAG, "compliance: ${e.message}")
+                }
+            }
+        },
+        warn = { TraceLogger.w(TAG, it) },
+        note = { TraceLogger.i(TAG, it) },
+    )
 
-    private fun hookCreateIcons(xposed: XposedInterface, classLoader: ClassLoader) {
+    private fun hookEntryIcons(xposed: XposedInterface, classLoader: ClassLoader, name: String) {
         try {
             val entryClass = classLoader.loadClass(
                 "com.android.systemui.statusbar.notification.collection.NotificationEntry"
@@ -592,243 +600,83 @@ object NotificationHook : ShadeIconState.Host {
             val managerClass = classLoader.loadClass(
                 "com.android.systemui.statusbar.notification.icon.IconManager"
             )
-
-            // Semantic match: name=createIcons, single NotificationEntry param.
-            // Falls back across future signature drift instead of crashing.
-            val candidates = managerClass.declaredMethods.filter {
-                it.name == "createIcons" && it.parameterCount == 1 &&
-                        it.parameterTypes[0] == entryClass
-            }
+            val candidates = SmallIconHook.targets(managerClass, name, entryClass)
             if (candidates.isEmpty()) {
-                TraceLogger.w(TAG, "createIcons: no matching overload found")
+                TraceLogger.w(TAG, "$name: no matching overload found")
                 return
             }
-
+            val creating = name == "createIcons"
             for (method in candidates) {
-                xposed.hook(method).setId("opticon:createIcons:${method.toGenericString().hashCode()}").intercept(
+                xposed.hook(method).setId("opticon:$name:${method.toGenericString().hashCode()}").intercept(
                     XposedInterface.Hooker { chain ->
-                        try {
-                            // OI-08: refresh BEFORE the enabled gate — once the hook had read
-                                // false, the old guard skipped every future refresh
-                                // and re-enabling could never reach this process
-                                // without a SystemUI restart.
-                                maybeRefreshMasterSwitch()
-                            if (initialized && masterEnabled) {
-                                val entry = chain.getArg(0)
-                                val sbn = sbnField.get(entry) as? StatusBarNotification
-                                val pkg = sbn?.packageName
-                                if (!pkg.isNullOrEmpty() && pkg != MODULE_PKG) {
-                                    // D3: capture the ORIGINAL smallIcon reference
-                                    // on the hook thread. The Icon object is immutable,
-                                    // but sbn.notification.smallIcon is NOT — the worker
-                                    // runs concurrently with the setSmallIcon below and
-                                    // reading through the notification would race into
-                                    // the replacement (verdict always compliant +
-                                    // #14 originals polluted by the swapped icon).
-                                    val originalIcon = sbn.notification.smallIcon
-                                    // Disk IO + bitmap render — never on the
-                                    // SystemUI main thread (B5).
-                                    complianceExecutor.execute {
-                                        try {
-                                            ComplianceDetector.evaluateAndReport(SHARED_ICON_DIR, originalIcon, pkg)
-                                        } catch (e: Throwable) {
-                                            TraceLogger.w(TAG, "compliance: ${e.message}")
-                                        }
-                                    }
-                                    val replacement = resolveReplacementIcon(pkg, iconDrawableOf(sbn.notification))
-                                    if (replacement != null) {
-                                        setSmallIconMethod.invoke(sbn.notification, replacement)
-                                        val t = sbn.notification.smallIcon?.type
-                                        TraceLogger.i(TAG, "createIcons: $pkg -> setSmallIcon replaced (icon.type=$t)")
-                                    }
-                                }
-                            }
-                        } catch (e: Throwable) {
-                            TraceLogger.w(TAG, "createIcons replace: ${e.message}")
+                        smallIcons.onEntry(creating, chain.args, entryClass) { entry ->
+                            val sbn = sbnField.get(entry) as? StatusBarNotification
+                            sbn?.let { it.packageName to it.notification }
                         }
                         chain.proceed()
                     }
                 )
             }
-            TraceLogger.i(TAG, "IconManager.createIcons hooked (${candidates.size} overload)")
+            TraceLogger.i(TAG, "IconManager.$name hooked (${candidates.size} overloads)")
         } catch (e: Throwable) {
-            TraceLogger.e(TAG, "hookCreateIcons failed: ${e.message}")
+            TraceLogger.w(TAG, "IconManager.$name hook skipped: ${e.message}")
         }
     }
 
-    /** Aux hook: all overloads named "updateIcons" (NIF-style name-based
-     *  matching). Silently skipped when the method does not exist on a
-     *  given Android version (removed in Android 16+). */
-    private fun hookUpdateIcons(xposed: XposedInterface, classLoader: ClassLoader) {
+    // CachingIconView also renders avatars and action icons. Only allow the small-icon slot
+    // when the containing row confirms the sender. Detached views rely on builder recovery.
+    private fun hookCachingIconView(xposed: XposedInterface, classLoader: ClassLoader) {
         try {
-            val managerClass = classLoader.loadClass(
-                "com.android.systemui.statusbar.notification.icon.IconManager"
+            val rowClass = classLoader.loadClass(
+                "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow"
             )
-            val entryClass = classLoader.loadClass(
-                "com.android.systemui.statusbar.notification.collection.NotificationEntry"
+            val rowNotification = NotificationRowReader(rowClass)
+            val method = Class.forName("com.android.internal.widget.CachingIconView")
+                .getDeclaredMethod("setImageIcon", Icon::class.java)
+            xposed.hook(method).setId("opticon:CachingIconView.setImageIcon").intercept(
+                XposedInterface.Hooker { chain ->
+                    val replacement = try {
+                        val icon = chain.getArg(0) as? Icon
+                        val view = chain.thisObject as? View
+                        if (icon == null || view == null) null else smallIcons.onView(
+                            icon, icon.type, view.id, resourcePackage = { icon.resPackage },
+                            rowPackage = {
+                                var parent = view.parent
+                                while (parent != null && !rowClass.isInstance(parent)) parent = parent.parent
+                                (parent?.let(rowNotification::read) as? StatusBarNotification)?.packageName
+                            },
+                        )
+                    } catch (e: Throwable) {
+                        TraceLogger.w(TAG, "CachingIconView hook: ${e.message}")
+                        null
+                    }
+                    // API 102 exposes immutable args. Never retry a throwing original method.
+                    if (replacement == null) chain.proceed() else chain.proceed(arrayOf(replacement))
+                }
             )
-            val sbnField = entryClass.getDeclaredField("mSbn").apply { isAccessible = true }
-
-            // Name-based matching across ALL overloads (NIF g() approach)
-            val candidates = managerClass.declaredMethods.filter { it.name == "updateIcons" }
-            if (candidates.isEmpty()) {
-                TraceLogger.i(TAG, "updateIcons: not present on this Android version, skipped")
-                return
-            }
-
-            for (method in candidates) {
-                xposed.hook(method).setId("opticon:updateIcons:" + method.toGenericString().hashCode()).intercept(
-                    XposedInterface.Hooker { chain ->
-                        try {
-                            // OI-08: refresh before the gate (see createIcons).
-                            maybeRefreshMasterSwitch()
-                            if (initialized && masterEnabled) {
-                                val sbn = when {
-                                    chain.args.size == 1 && entryClass.isInstance(chain.getArg(0)) ->
-                                        sbnField.get(chain.getArg(0)) as? StatusBarNotification
-                                    else -> null
-                                }
-                                val pkg = sbn?.packageName
-                                if (!pkg.isNullOrEmpty() && pkg != MODULE_PKG) {
-                                    val replacement = resolveReplacementIcon(pkg, iconDrawableOf(sbn.notification))
-                                    if (replacement != null) {
-                                        setSmallIconMethod.invoke(sbn.notification, replacement)
-                                        TraceLogger.i(TAG, "updateIcons: $pkg -> setSmallIcon replaced")
-                                    }
-                                }
-                            }
-                        } catch (e: Throwable) {
-                            TraceLogger.w(TAG, "updateIcons replace: ${e.message}")
-                        }
-                        chain.proceed()
-                    }
-                )
-            }
-            TraceLogger.i(TAG, "IconManager.updateIcons hooked (" + candidates.size + " overload)")
-        } catch (e: Throwable) {
-            TraceLogger.w(TAG, "hookUpdateIcons skipped: ${e.message}")
-        }
-    }
-
-    /** Heads-up / first-inflation hook: CachingIconView.setImageIcon(Icon).
-     *
-     *  ROOT CAUSE this fixes: heads-up banners and freshly-inflated rows get
-     *  their header icon from the RemoteViews action stream — the smallIcon
-     *  was serialized by the APP's Notification.Builder inside the app
-     *  process, so mutating the SystemUI-side sbn object (our createIcons
-     *  path) does NOT reach the already-serialized RemoteViews payload.
-     *  CachingIconView (com.android.internal.widget, stable API 23+) is the
-     *  concrete view bound to android.R.id.icon in the standard template.
-     *  Intercepting setImageIcon here rewrites the icon at the LAST possible
-     *  moment before the view renders — covers heads-up, list rows, and
-     *  content-update rebinds in one place.
-     *
-     *  Package attribution: the view itself has no notification identity, so
-     *  we look up the nearest ExpandableNotificationRow ancestor via
-     *  getContext() → row tag fallback. Simpler robust approach: replace
-     *  unconditionally when the icon's resPackage resolves to a package we
-     *  have a baked icon for. */
-    private fun hookCachingIconView(xposed: XposedInterface) {
-        try {
-            val viewClass = Class.forName("com.android.internal.widget.CachingIconView")
-            val methods = viewClass.declaredMethods.filter {
-                it.name == "setImageIcon" && it.parameterCount == 1 &&
-                        it.parameterTypes[0] == Icon::class.java
-            }
-            if (methods.isEmpty()) {
-                TraceLogger.i(TAG, "CachingIconView.setImageIcon not found, skipped")
-                return
-            }
-            for (m in methods) {
-                xposed.hook(m).setId("opticon:CachingIconView.setImageIcon").intercept(
-                    XposedInterface.Hooker { chain ->
-                        try {
-                            // OI-08: refresh before the gate (see createIcons).
-                            maybeRefreshMasterSwitch()
-                            if (initialized && masterEnabled) {
-                                val icon = chain.getArg(0) as? Icon
-                                if (icon != null) {
-                                    val pkg = icon.resPackage?.takeIf { it.isNotEmpty() && it != "android" }
-                                    if (pkg != null && pkg != MODULE_PKG) {
-                                        val replacement = resolveReplacementIcon(pkg, iconDrawableOf(icon))
-                                        if (replacement != null) {
-                                            chain.args[0] = replacement
-                                            TraceLogger.i(TAG, "CachingIconView: $pkg -> icon swapped")
-                                        }
-                                    }
-                                }
-                            }
-                        } catch (e: Throwable) {
-                            TraceLogger.w(TAG, "CachingIconView hook: ${e.message}")
-                        }
-                        chain.proceed()
-                    }
-                )
-            }
-            TraceLogger.i(TAG, "CachingIconView.setImageIcon hooked (${methods.size})")
+            TraceLogger.i(TAG, "CachingIconView.setImageIcon hooked")
         } catch (e: Throwable) {
             TraceLogger.w(TAG, "hookCachingIconView skipped: ${e.message}")
         }
     }
 
-    /** Race-fix hook: Notification.Builder.recoverBuilder AFTER.
-     *
-     *  SystemUI inflates notification rows via recoverBuilder(rowCtx, sbn.notification)
-     *  → Builder adopts the SAME Notification object (this.mN = toAdopt) →
-     *  build() re-runs bindSmallIcon which serializes mN.mSmallIcon into the
-     *  template RemoteViews (setImageViewIcon(android.R.id.icon, ...)).
-     *
-     *  RACE: inflation (NotifInflaterImpl) can run BEFORE IconManager.createIcons
-     *  fires, so the builder snapshots the ORIGINAL icon. Replacing mSmallIcon
-     *  here — after recoverBuilder returns, before build() is called — closes
-     *  the race for heads-up banners, list rows, and single-line views alike,
-     *  because they all rebuild content from this recovered builder. */
-    // Xposed 模块在 SystemUI 进程内以目标 classloader 反射访问系统内部 API——
-    // lint 的 SoonBlockedPrivateApi 按"普通应用 targetSdk 37"假设判定必崩，
-    // 不适用于 hook 运行环境（10-15 审查 OI 批确认保留 + 定向豁免）。
-    @Suppress("SoonBlockedPrivateApi")
+    // Standard templates read the adopted Notification's small icon after recovery. No
+    // dependency on the builder's private fields, nor on IconManager running first.
     private fun hookRecoverBuilder(xposed: XposedInterface) {
         try {
-            val builderClass = Notification.Builder::class.java
-            val method = builderClass.getDeclaredMethod(
+            val method = Notification.Builder::class.java.getDeclaredMethod(
                 "recoverBuilder", Context::class.java, Notification::class.java
             )
-            val mNField = builderClass.getDeclaredField("mN").apply { isAccessible = true }
-
             xposed.hook(method).setId("opticon:recoverBuilder").intercept(
                 XposedInterface.Hooker { chain ->
                     val builder = chain.proceed()
-                    try {
-                        maybeRefreshMasterSwitch()
-                        if (initialized && masterEnabled && builder != null) {
-                            val n = chain.getArg(1) as? Notification ?: return@Hooker builder
-                            // Self-contained attribution: the builder AppInfo stashed
-                            // in extras carries the originating package — no timing
-                            // dependency on createIcons.
-                            val appInfo = try {
-                                n.extras?.let {
-                                    androidx.core.os.BundleCompat.getParcelable(
-                                        it, "android.app.extra.BUILDER_APPLICATION_INFO",
-                                        android.content.pm.ApplicationInfo::class.java
-                                    )
-                                }
-                            } catch (_: Exception) { null }
-                            // Fallback to icon resPackage attribution (RESOURCE icons only;
-                            // BITMAP icons are already-replaced payloads with no resPackage)
-                            val pkg = appInfo?.packageName
-                                ?: runCatching {
-                                    n.smallIcon?.takeIf { it.type == 2 }?.resPackage
-                                }.getOrNull()?.takeIf { it.isNotEmpty() && it != "android" }
-                            if (!pkg.isNullOrEmpty() && pkg != MODULE_PKG) {
-                                val replacement = resolveReplacementIcon(pkg, iconDrawableOf(n))
-                                if (replacement != null) {
-                                    setSmallIconMethod.invoke(n, replacement)
-                                    TraceLogger.i(TAG, "recoverBuilder: $pkg -> mSmallIcon replaced")
-                                }
+                    val n = chain.getArg(1) as? Notification
+                    if (builder != null && n != null) {
+                        smallIcons.onRecovered(n) { notification, key ->
+                            notification.extras?.let {
+                                BundleCompat.getParcelable(it, key, ApplicationInfo::class.java)?.packageName
                             }
                         }
-                    } catch (e: Throwable) {
-                        TraceLogger.w(TAG, "recoverBuilder hook: ${e.message}")
                     }
                     builder
                 }
@@ -883,7 +731,7 @@ object NotificationHook : ShadeIconState.Host {
                             sbi.javaClass.getDeclaredField("icon").apply { isAccessible = true }
                                 .get(sbi) as? Icon
                         } catch (_: Exception) { null }
-                        val replacement = resolveReplacementIcon(pkg, iconDrawableOf(sbiIcon))
+                        val replacement = resolveReplacementIcon(pkg, sbiIcon)
                             ?: return@Hooker result
                         val view = chain.getThisObject() as? android.widget.ImageView
                         // Icon.getBitmap() is non-public on this API level — load
@@ -937,7 +785,7 @@ object NotificationHook : ShadeIconState.Host {
                         val pkg = sbn?.packageName
                         maybeRefreshMasterSwitch()
                         if (initialized && masterEnabled && pkg != null && pkg != MODULE_PKG) {
-                            val replacement = resolveReplacementIcon(pkg, iconDrawableOf(sbn.notification))
+                            val replacement = resolveReplacementIcon(pkg, sbn.notification.smallIcon)
                             if (replacement != null && result != null) {
                                 val iconField = result.javaClass
                                     .getDeclaredField("icon").apply { isAccessible = true }
