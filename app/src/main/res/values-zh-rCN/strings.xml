@@ -157,6 +157,7 @@
     <string name="preview_source_tag">来源：%1$s</string>
     <string name="preview_missing_hint">选择来源后在这里预览</string>
     <string name="preview_rejected_hint">无法生成此素材——请更换来源</string>
+    <string name="pack_glyph_unavailable">无法分离图案和底色，未保存。请换一个图标。</string>
     <string name="locale_apply_failed">语言切换失败</string>
     <string name="no_icons_in_pack">该图标包内没有可用图标</string>
     <string name="current_asset">当前素材</string>

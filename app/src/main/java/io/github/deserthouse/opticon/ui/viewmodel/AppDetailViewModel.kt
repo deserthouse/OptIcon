@@ -646,11 +646,11 @@ class AppDetailViewModel(
                             val baked = bakeCurrentState(ctx, s)
                             val bitmap = baked.bitmap
                             if (bitmap == null) {
-                                val guard = baked.detail?.let {
-                                    it.startsWith("redraw guard") || it.startsWith("self-filter guard") ||
-                                        it.startsWith("reserve guard")
-                                } == true
-                                failure = if (guard) R.string.save_blocked_guard else R.string.save_blocked_no_icon
+                                failure = when {
+                                    baked.rejectedPackPreview != null -> R.string.pack_glyph_unavailable
+                                    baked.rejected -> R.string.save_blocked_guard
+                                    else -> R.string.save_blocked_no_icon
+                                }
                                 null
                             } else {
                                 source = baked.source
@@ -715,17 +715,17 @@ class AppDetailViewModel(
             if (_state.value.packageName != pkgAtStart) return // RB-3b：会话已切走
             // Q10（C08 残余）：守卫拒绝（不可用素材）不再与"未配置"共用"?"——
             // 预览走拒绝态，判定口径与保存侧 guardHit 一致
-            val rejected = result.bitmap == null && (
-                result.detail?.startsWith("redraw guard") == true ||
-                result.detail?.startsWith("self-filter guard") == true ||
-                result.detail?.startsWith("reserve guard") == true
-            )
             val ps = when {
-                rejected -> EditorSessionCore.PreviewState.Rejected(result.detail ?: "")
+                result.rejected -> EditorSessionCore.PreviewState.Rejected(result.detail.orEmpty())
                 result.bitmap != null -> EditorSessionCore.PreviewState.Current(result.source.name)
                 else -> EditorSessionCore.PreviewState.Missing
             }
-            _state.update { it.copy(previewBitmap = result.bitmap, hitSource = result.source, hitSourceResolved = true, previewState = ps) }
+            _state.update {
+                it.copy(
+                    previewBitmap = result.bitmap ?: result.rejectedPackPreview,
+                    hitSource = result.source, hitSourceResolved = true, previewState = ps
+                )
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e // C05：取消继续传播，不清除新任务的进行中状态
         } catch (e: Exception) {

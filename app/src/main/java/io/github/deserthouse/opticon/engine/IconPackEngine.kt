@@ -5,8 +5,6 @@ import android.util.LruCache
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.drawable.AdaptiveIconDrawable
 import io.github.deserthouse.opticon.util.TraceLogger
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -238,62 +236,8 @@ object IconPackEngine {
         }
     }
 
-    /**
-     * 从指定图标包中提取目标应用的通知图标。
-     *
-     * 流程：appfilter.xml 匹配 → 图标包 drawable → AdaptiveIcon.foreground → Tint → scale
-     * 若指定图标包不支持分层图标，降级返回 null（调用方走方案3）。
-     *
-     * @param iconPackPkg 图标包包名
-     * @param targetPkg   目标应用包名（当前正在配置的应用）
-     * @return 纯白合规通知图标，失败返回 null
-     */
-    fun extractForPackage(
-        context: Context,
-        iconPackPkg: String,
-        targetPkg: String
-    ): Bitmap? {
-        try {
-            val drawableName = findMatchingDrawable(context, iconPackPkg, targetPkg)
-                ?: return null
-
-            val packRes = context.packageManager.getResourcesForApplication(iconPackPkg)
-            val drawableId = packRes.getIdentifier(
-                drawableName, "drawable", iconPackPkg
-            )
-            if (drawableId == 0) return null
-
-            val drawable = packRes.getDrawable(drawableId, null) ?: return null
-
-            // AdaptiveIcon → take foreground; flat pack (CandyBar PNG/vector) → use drawable as-is
-            val isAdaptive = drawable is AdaptiveIconDrawable
-            val foreground = if (isAdaptive) {
-                drawable.foreground
-            } else {
-                TraceLogger.d(TAG, "Icon pack $iconPackPkg flat drawable for $targetPkg (non-adaptive pack)")
-                drawable
-            }
-
-            val bitmap = drawableToBitmap(foreground, 96)
-            // #18: flat composed icons are opaque full-bleed — a plain alpha
-            // silhouette degenerates into a solid disc. Key the glyph against
-            // the icon's own background instead; unreliable keying returns
-            // null so the caller falls back rather than baking a wrong disc.
-            val white = (if (isAdaptive) IconTint.toWhite(bitmap)
-                        else IconTint.glyphKeyWhite(bitmap)) ?: return null
-            if (bitmap !== white) bitmap.recycle()
-
-            // 默认缩放 0.60~0.70
-            return IconTint.scaleAndTintWhite(white, 0.65f, 96)
-        } catch (e: Exception) {
-            TraceLogger.w(TAG, "extractForPackage failed: ${e.message}")
-            return null
-        }
-    }
-
-    // ━━ appfilter.xml 匹配 ━━
-
-    private fun findMatchingDrawable(
+    /** Resolve the same drawable name the grid would pass to the shared renderer. */
+    internal fun findMatchingDrawable(
         context: Context,
         iconPackPkg: String,
         targetPkg: String

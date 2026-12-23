@@ -25,7 +25,18 @@ object IconEngine {
     fun bakedMetaFile(filesDir: File, pkg: String): File =
         File(File(filesDir, "baked").apply { mkdirs() }, "$pkg.meta")
 
-    data class BakeResult(val bitmap: Bitmap?, val source: HitSource, val detail: String? = null)
+    data class BakeResult(
+        val bitmap: Bitmap?,
+        val source: HitSource,
+        val detail: String? = null,
+        // An unsuccessful silhouette is useful in the preview, never for publication.
+        val rejectedPackPreview: Bitmap? = null
+    ) {
+        val rejected: Boolean get() = bitmap == null && (
+            rejectedPackPreview != null || detail?.startsWith("redraw guard") == true ||
+                detail?.startsWith("self-filter guard") == true || detail?.startsWith("reserve guard") == true
+            )
+    }
 
     /**
      * OI-07: single shared adaptive-foreground bake used by BOTH the detail
@@ -99,47 +110,53 @@ object IconEngine {
         else BakeResult(null, HitSource.AUTO_MISS, "remote subscription miss")
     }
 
-    private fun bakeIconPack(context: Context, pkg: String, params: RedrawParams, selectedPack: String?, selectedDrawable: String?): BakeResult {
-        // If user manually picked a drawable from the icon grid, use it directly
-        if (selectedDrawable != null && selectedPack != null) {
-            return bakeIconPackDrawable(context, pkg, selectedPack, selectedDrawable, params)
+    internal fun bakeIconPack(
+        context: Context, pkg: String, params: RedrawParams, selectedPack: String?, selectedDrawable: String?
+    ): BakeResult {
+        if (!selectedDrawable.isNullOrBlank() && !selectedPack.isNullOrBlank()) {
+            return bakeIconPackDrawable(context, selectedPack, selectedDrawable, params.scale.coerceIn(0.5f, 1f))
         }
-        // Auto-match: try each installed pack
-        val packs = IconPackEngine.listInstalledIconPacks(context)
-        val target = if (selectedPack != null) packs.filter { it.packageName == selectedPack } else packs
-        for (pack in target) {
-            val result = IconPackEngine.extractForPackage(context, pack.packageName, pkg)
-            if (result != null) return BakeResult(result, HitSource.ICONPACK, "${pack.label}")
+        for (pack in IconPackEngine.listInstalledIconPacks(context)) {
+            if (selectedPack != null && pack.packageName != selectedPack) continue
+            val name = IconPackEngine.findMatchingDrawable(context, pack.packageName, pkg) ?: continue
+            // Preserve the original automatic scale. An unsuitable match can fall through to the next pack.
+            val result = bakeIconPackDrawable(context, pack.packageName, name, 0.65f)
+            if (result.bitmap != null) return BakeResult(result.bitmap, HitSource.ICONPACK, pack.label)
+            result.rejectedPackPreview?.recycle()
         }
         return BakeResult(null, HitSource.AUTO_MISS, "icon pack miss")
     }
 
-    private fun bakeIconPackDrawable(context: Context, targetPkg: String, iconPackPkg: String, drawableName: String, params: RedrawParams): BakeResult {
+    private fun bakeIconPackDrawable(
+        context: Context, iconPackPkg: String, drawableName: String, scale: Float
+    ): BakeResult {
         try {
-            val packRes = context.packageManager.getResourcesForApplication(iconPackPkg)
-            val drawableId = packRes.getIdentifier(drawableName, "drawable", iconPackPkg)
-            if (drawableId == 0) return BakeResult(null, HitSource.AUTO_MISS, "drawable not found: $drawableName")
-            val drawable = packRes.getDrawable(drawableId, null) ?: return BakeResult(null, HitSource.AUTO_MISS, "drawable null")
-            // #18: mirror IconPackEngine.extractForPackage — flat composed
-            // icons need glyph keying, a plain alpha silhouette is a disc.
-            val isAdaptive = drawable is android.graphics.drawable.AdaptiveIconDrawable
-            val foreground = if (isAdaptive) {
-                drawable.foreground
-            } else {
-                drawable
+            val res = context.packageManager.getResourcesForApplication(iconPackPkg)
+            val id = res.getIdentifier(drawableName, "drawable", iconPackPkg)
+            if (id == 0) return BakeResult(null, HitSource.AUTO_MISS, "drawable not found")
+            val drawable = res.getDrawable(id, null)
+            val adaptive = drawable as? android.graphics.drawable.AdaptiveIconDrawable
+            val foreground = if (adaptive == null) drawable else adaptive.foreground
+            if (foreground == null) return BakeResult(null, HitSource.AUTO_MISS, "missing foreground")
+            val src = drawableToBitmap(foreground, OUTPUT_SIZE)
+            val pixels = IntArray(OUTPUT_SIZE * OUTPUT_SIZE)
+            try {
+                src.getPixels(pixels, 0, OUTPUT_SIZE, 0, 0, OUTPUT_SIZE, OUTPUT_SIZE)
+            } finally {
+                src.recycle()
             }
-            val bitmap = Bitmap.createBitmap(OUTPUT_SIZE, OUTPUT_SIZE, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            foreground.setBounds(0, 0, OUTPUT_SIZE, OUTPUT_SIZE)
-            foreground.draw(canvas)
-            val white = (if (isAdaptive) IconTint.toWhite(bitmap)
-                         else IconTint.glyphKeyWhite(bitmap)) ?: return BakeResult(null, HitSource.AUTO_MISS, "glyph keying failed")
-            if (bitmap !== white) bitmap.recycle()
-            val scaled = IconTint.scaleAndTintWhite(white, params.scale.coerceIn(0.5f, 1.0f), OUTPUT_SIZE)
-                ?: white
-            return BakeResult(scaled, HitSource.ICONPACK_MANUAL, "$drawableName")
+            val mask = IconTint.packMask(pixels, OUTPUT_SIZE, adaptive != null)
+            val white = Bitmap.createBitmap(
+                mask?.pixels ?: IconRedrawEngine.alphaWhiten(pixels), OUTPUT_SIZE, OUTPUT_SIZE, Bitmap.Config.ARGB_8888
+            )
+            val content = if (mask?.keyed == true) IconNormalizer.normalize(white) else white
+            if (content !== white) white.recycle()
+            val scaled = applyAdaptiveScale(content, scale)
+            if (scaled !== content) content.recycle()
+            return if (mask != null) BakeResult(scaled, HitSource.ICONPACK_MANUAL, drawableName)
+            else BakeResult(null, HitSource.ICONPACK_MANUAL, "pack glyph not separable", rejectedPackPreview = scaled)
         } catch (e: Exception) {
-            return BakeResult(null, HitSource.AUTO_MISS, "${e.message}")
+            return BakeResult(null, HitSource.AUTO_MISS, e.message)
         }
     }
 
@@ -221,29 +238,6 @@ object IconEngine {
     }
 
     fun hasLibIcon(pkgName: String): Boolean = IconLibEngine.hasIcon(pkgName)
-
-    /** Bake an icon pack drawable directly (for manual selection from icon grid). Used by ViewModel directly. */
-    fun bakeIconPackViaDrawable(context: Context, targetPkg: String, iconPackPkg: String, drawableName: String, params: RedrawParams): BakeResult {
-        return try {
-            val packRes = context.packageManager.getResourcesForApplication(iconPackPkg)
-            val drawableId = packRes.getIdentifier(drawableName, "drawable", iconPackPkg)
-            if (drawableId == 0) return BakeResult(null, HitSource.AUTO_MISS, "drawable not found")
-            val drawable = packRes.getDrawable(drawableId, null) ?: return BakeResult(null, HitSource.AUTO_MISS, "drawable null")
-            val foreground = if (drawable is android.graphics.drawable.AdaptiveIconDrawable) drawable.foreground else drawable
-            val bitmap = Bitmap.createBitmap(OUTPUT_SIZE, OUTPUT_SIZE, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            foreground.setBounds(0, 0, OUTPUT_SIZE, OUTPUT_SIZE)
-            foreground.draw(canvas)
-            val white = IconTint.toWhite(bitmap) ?: return BakeResult(null, HitSource.AUTO_MISS, "tint failed")
-            if (bitmap !== white) bitmap.recycle()
-            val scaled = IconTint.scaleAndTintWhite(white, params.scale.coerceIn(0.5f, 1.0f), OUTPUT_SIZE) ?: white
-            // K7（Z3）：scaleAndTintWhite 恒返回新位图——white 成孤儿即回收
-            if (scaled !== white) white.recycle()
-            // V01（Y3）：成功出口返回实际产物——旧实现丢弃 scaled 返回 null，
-            // 手选图标包"浏览/Apply 全对但保存必拒"（AVD 复核 V01 断路）
-            BakeResult(scaled, HitSource.ICONPACK_MANUAL, "$drawableName")
-        } catch (e: Exception) { BakeResult(null, HitSource.AUTO_MISS, "${e.message}") }
-    }
 
     /**
      * 拆解原生 AdaptiveIcon 为前景层 (Logo) 与背景层 (底色) 两个 Bitmap。

@@ -41,7 +41,7 @@ fun bakeFromConfigEntry(
 
         IconStrategy.ASSET_IMPORT -> when (config.assetSubStrategy) {
             AssetSubStrategy.ICON_PACK ->
-                bakeIconPackRoute(context, config, inputs)
+                IconEngine.bakeIconPack(context, config.pkg, config.params, config.iconPackPkg, config.packDrawable)
             AssetSubStrategy.ADAPTIVE_DECOMPOSE ->
                 bakeAdaptiveRoute(config, inputs)
             AssetSubStrategy.PERFECT_ICONS ->
@@ -68,24 +68,6 @@ private fun bakeFankes(pkg: String): IconEngine.BakeResult {
     val icon = IconLibEngine.lookup(pkg)
     return if (icon != null) IconEngine.BakeResult(icon, HitSource.ICONLIB)
     else IconEngine.BakeResult(null, HitSource.AUTO_MISS, "fankes rules miss")
-}
-
-private fun bakeIconPackRoute(context: Context, config: AppIconConfig, inputs: BakeInputs): IconEngine.BakeResult {
-    // 手选手选路径
-    if (!config.packDrawable.isNullOrBlank() && !config.iconPackPkg.isNullOrBlank()) {
-        return IconEngine.bakeIconPackViaDrawable(
-            context, config.pkg, config.iconPackPkg!!, config.packDrawable!!, config.params
-        )
-    }
-    // 自动扫描路径：遍历已装图标包
-    val packs = IconPackEngine.listInstalledIconPacks(context)
-    val target = if (config.iconPackPkg != null) packs.filter { it.packageName == config.iconPackPkg } else packs
-    var result: IconEngine.BakeResult? = null
-    for (pack in target) {
-        val r = IconPackEngine.extractForPackage(context, pack.packageName, config.pkg)
-        if (r != null) { result = IconEngine.BakeResult(r, HitSource.ICONPACK, "${pack.label}"); break }
-    }
-    return result ?: IconEngine.BakeResult(null, HitSource.AUTO_MISS, "icon pack miss")
 }
 
 private fun bakeAdaptiveRoute(config: AppIconConfig, inputs: BakeInputs): IconEngine.BakeResult {

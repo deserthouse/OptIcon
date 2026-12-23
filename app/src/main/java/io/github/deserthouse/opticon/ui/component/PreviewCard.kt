@@ -192,7 +192,7 @@ fun PreviewCard(
                 )
             }
             // D02 补全：当前结果来源归属行
-            if (!isRedrawing && bitmap != null && sourceTag.isNotBlank()) {
+            if (!isRedrawing && !rejected && bitmap != null && sourceTag.isNotBlank()) {
                 Text(
                     text = stringResource(io.github.deserthouse.opticon.R.string.preview_source_tag, sourceTag),
                     style = MaterialTheme.typography.labelSmall,
@@ -203,7 +203,10 @@ fun PreviewCard(
             // Q10：拒绝态文案——不可用素材的诚实引导（位于模拟栏与图例之间）
             if (rejected && !isRedrawing) {
                 Text(
-                    text = stringResource(io.github.deserthouse.opticon.R.string.preview_rejected_hint),
+                    text = stringResource(
+                        if (bitmap != null) io.github.deserthouse.opticon.R.string.pack_glyph_unavailable
+                        else io.github.deserthouse.opticon.R.string.preview_rejected_hint
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)

@@ -12,7 +12,7 @@ import io.github.deserthouse.opticon.ui.state.IconStrategy
  * - 2：归一化输出 96×96、内容居中（[IconNormalizer]）。此前的自适应 / PICP 图标是按内容尺寸输出的，
  *   可能偏在左上，需要重做；
  * - 0 / 1：之前的产物。重做只碰「自适应拆解」与「PICP」两种策略；手选的本地图、表情、Material 图标、
- *   图标包条目与规则库图标不经过归一化，不重做。
+ *   图标包条目与规则库图标不自动重做。图标包仅在重新生成时对去底后的图案归一化。
  */
 object BakeRecipe {
     const val CURRENT = 2

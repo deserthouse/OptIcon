@@ -158,6 +158,7 @@
     <string name="preview_source_tag">Source: %1$s</string>
     <string name="preview_missing_hint">Select a source to see a preview</string>
     <string name="preview_rejected_hint">Can\'t render this asset — try a different source</string>
+    <string name="pack_glyph_unavailable">Can’t save this icon. The symbol can’t be separated from its background. Choose another icon.</string>
     <string name="locale_apply_failed">Couldn\'t apply the language</string>
     <string name="no_icons_in_pack">No usable icons in this pack</string>
     <string name="current_asset">Current asset</string>
