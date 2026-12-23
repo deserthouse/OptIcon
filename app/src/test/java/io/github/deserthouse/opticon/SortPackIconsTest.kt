@@ -20,6 +20,38 @@ class SortPackIconsTest {
     private fun names(l: List<PackIcon>) = l.map { it.drawableName }
 
     @Test
+    fun `short localized label does not turn a settings search into the entire pack`() {
+        val icons = entries("taxi", "settings_alt", "settings", "rain", "s_e_ttings") +
+            e("gear", "com.android.settings")
+        for (label in listOf("设置", "Settings", "")) {
+            val result = sortPackIcons(icons, "com.android.settings", label, " settings ")
+            assertEquals(label, listOf("settings", "settings_alt", "gear", "s_e_ttings"), names(result))
+        }
+    }
+
+    @Test
+    fun `short package suffix still permits a genuine label hint`() {
+        val icons = entries("plum", "wechat_alt", "rain") + e("bubble", "com.tencent.mm")
+        val result = sortPackIcons(icons, "com.tencent.mm", "WeChat", "tencent")
+        assertEquals(listOf("bubble", "wechat_alt"), names(result))
+    }
+
+    @Test
+    fun `short label still permits a genuine package hint`() {
+        val icons = entries("plum", "wechat_alt", "rain") + e("bubble", "com.tencent.wechat")
+        val result = sortPackIcons(icons, "com.tencent.wechat", "微信", "tencent")
+        assertEquals(listOf("bubble", "wechat_alt"), names(result))
+    }
+
+    @Test
+    fun `without usable hints only direct component or name matches survive`() {
+        val icons = entries("plum", "mm", "rain") + e("wechat", "com.tencent.mm")
+        val result = sortPackIcons(icons, "com.tencent.mm", "微信", "tencent")
+        assertEquals(listOf("wechat"), names(result))
+        assertEquals(emptyList<String>(), names(sortPackIcons(icons, "org.foo.mm", "微信", "foo")))
+    }
+
+    @Test
     fun `no query - component match first then hint then alphabetical`() {
         val icons = entries("alarm", "clock_round", "watch") +
             listOf(e("clock", "com.google.android.deskclock"))

@@ -83,12 +83,12 @@ object IconPackEngine {
         val q = query.trim().lowercase()
         val pkgSeg = targetPkg.substringAfterLast('.').lowercase()
         val label = appLabel.lowercase().replace(" ", "")
-        val pkgHint = if (pkgSeg.length >= 3) pkgSeg else ""
-        val labelHint = if (label.length >= 3) label else ""
+        // A missing hint must never become contains("") and match the whole pack.
+        val hints = listOf(pkgSeg, label).filter { it.length >= 3 }
+        fun matchesHint(name: String) = hints.any { name.contains(it) }
         // "wechat"/"com.tencent.wechat" queries should surface the app's icons
         val targetsApp = q.length >= 3 && (
-            label.replace(" ", "").contains(q) || (labelHint.isNotEmpty() && q.contains(labelHint)) ||
-            targetPkg.lowercase().contains(q) || (pkgHint.isNotEmpty() && q.contains(pkgHint))
+            label.contains(q) || targetPkg.lowercase().contains(q) || matchesHint(q)
         )
         fun subseq(s: String): Boolean {
             var i = 0
@@ -102,7 +102,7 @@ object IconPackEngine {
                 d == q || comps.any { it == q } -> 0
                 d.startsWith(q) || comps.any { it.startsWith(q) } -> 1
                 d.contains(q) || comps.any { it.contains(q) } -> 2
-                targetsApp && (d.contains(pkgHint) || d.contains(labelHint)) -> 2
+                targetsApp && matchesHint(d) -> 2
                 q.length >= 3 && subseq(d) -> 3
                 else -> return@mapNotNull null
             }
@@ -112,10 +112,7 @@ object IconPackEngine {
             compareBy(
                 { it.second },
                 { if (it.first.components.any { c -> c.componentPackage == targetPkg }) 0 else 1 },
-                { e ->
-                    val d = e.first.drawableName.lowercase()
-                    if ((pkgHint.isNotEmpty() && d.contains(pkgHint)) || (labelHint.isNotEmpty() && d.contains(labelHint))) 0 else 1
-                },
+                { if (matchesHint(it.first.drawableName.lowercase())) 0 else 1 },
                 { it.first.drawableName.lowercase() }
             )
         ).map { it.first }
