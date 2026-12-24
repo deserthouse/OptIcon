@@ -11,6 +11,7 @@
 # 批 W 的场景（d17~d24，2026-12-01）：格式修复 / 非方图 / 归一化与重做 / 图标包聚合 / Material 网格 / 文案 / 地址校验 / 源列表的行。
 # d25（2026-12-12）：视觉审查修复批的几何与对比度——开关留在原位、来源行与开关一致、48dp 触摸目标、标签对比度、顶栏徽章。
 # d26、d27：单应用关闭保存与同一任务的后台进程回收。
+# d28–d30：图标包临时选择、即时预览、失效来源和短屏大字。
 # 细节见同目录 README.md。
 # 套件自带备份与还原（偏好文件、显示设置、通知权限、图标库；PIN 用完即清），还原失败会在报告里标出。
 # 视觉项（d8）只采集截图与几何数据并做基础断言；审美判读由具备视觉能力的模型或人来做。
@@ -1445,6 +1446,7 @@ d25() {  # 视觉审查修复批（2026-12-12）：开关留在原位、来源�
 }
 
 source "$DIR/editor.sh"
+source "$DIR/picker.sh"
 
 # ═══════════════ 备份 / 还原 / 报告 ═══════════════
 
@@ -1512,6 +1514,7 @@ restore() {
   log "开始还原设备…"
   app_stop
   local_net_off
+  picker_restore_display || RESTORE_FAILED=1
   if [ -s "$OUT/backup/optcon_prefs.xml" ]; then
     prefs_inject "$OUT/backup/optcon_prefs.xml" || { check "还原：偏好文件" false; RESTORE_FAILED=1; }
     check_eq "还原：偏好文件与备份逐字节一致" "$(prefs_cat | sha256sum | cut -c1-64)" "$(tr -d '\r' < "$OUT/backup/optcon_prefs.xml" | sha256sum | cut -c1-64)" || RESTORE_FAILED=1
@@ -1630,7 +1633,7 @@ want() {  # 场景是否要跑
 CLEANED=0
 if ! setup; then log "准备阶段失败，终止"; trap on_exit EXIT; restore; exit 1; fi
 trap on_exit EXIT
-for s in d1 d2 d3 d4 d5 d6 d6b d7 d8 d9 d10 d10b d11 d12 d13 d14 d15 d16 d17 d18 d19 d20 d21 d22 d23 d24 d25 d26 d27; do
+for s in d1 d2 d3 d4 d5 d6 d6b d7 d8 d9 d10 d10b d11 d12 d13 d14 d15 d16 d17 d18 d19 d20 d21 d22 d23 d24 d25 d26 d27 d28 d29 d30; do
   want "$s" || continue
   if [ "$DEVICE_DEAD" = "1" ]; then log "设备已经不接收点击，$s 不跑了"; continue; fi
   h=$(host_load); r="${h#*,}"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 由 run_suite.sh 载入，共用 lib.sh、批 W 的测试应用和图标包。只操作基线里没有自定义的包。
 
-editor_pick_icon() {
+editor_select_icon() {
   detail_switch on
   tap_node "Current source" || return 1
   sleep 2
@@ -17,6 +17,10 @@ editor_pick_icon() {
   sleep 2
   dump || return 1
   check_eq "选中结果格后可以应用" "$(python "$DIR/uinode.py" enabled "$OUT/_ui.xml" Apply)" true || return 1
+}
+
+editor_pick_icon() {
+  editor_select_icon || return 1
   tap_node "Apply" && wait_node "$W_PACK_PKG" 0 20 >/dev/null && node_xy "$EDITOR_ICON" >/dev/null
 }
 
