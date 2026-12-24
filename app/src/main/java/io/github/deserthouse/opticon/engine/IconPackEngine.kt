@@ -24,7 +24,8 @@ object IconPackEngine {
     data class IconPackInfo(
         val packageName: String,
         val label: String,
-        val icon: Bitmap?
+        val icon: Bitmap?,
+        val revision: Long
     )
 
     /**
@@ -116,61 +117,67 @@ object IconPackEngine {
         ).map { it.first }
     }
 
-    /** 查询已安装的第三方图标包 */
+    private val themes = listOf("com.novalauncher.THEME", "org.adw.launcher.THEMES")
+
+    private fun themeActivities(context: Context, pkg: String? = null) = themes.asSequence().flatMap {
+        context.packageManager.queryIntentActivities(Intent(it).setPackage(pkg), 0)
+    }.distinctBy { it.activityInfo.packageName }
+
+    /** Disabled packages can still expose Resources. Require an enabled theme activity as well. */
+    fun currentRevision(context: Context, pkg: String): Long? = try {
+        val info = context.packageManager.getPackageInfo(pkg, 0)
+        info.lastUpdateTime.takeIf { info.applicationInfo?.enabled == true && themeActivities(context, pkg).any() }
+    } catch (_: Exception) {
+        null
+    }
+
     fun listInstalledIconPacks(context: Context): List<IconPackInfo> {
         val pm = context.packageManager
-        val intents = listOf(
-            "com.novalauncher.THEME",
-            "org.adw.launcher.THEMES"
-        )
-        val result = mutableListOf<IconPackInfo>()
-        for (action in intents) {
-            val intent = android.content.Intent(action)
-            pm.queryIntentActivities(intent, 0).forEach { ri ->
-                val pkg = ri.activityInfo.packageName
-                val label = ri.loadLabel(pm).toString()
+        return themeActivities(context).mapNotNull { ri ->
+            val pkg = ri.activityInfo.packageName
+            try {
+                val info = pm.getPackageInfo(pkg, 0)
+                if (info.applicationInfo?.enabled != true) return@mapNotNull null
                 val icon = try {
                     drawableToBitmap(ri.loadIcon(pm), 48)
                 } catch (_: Exception) { null }
-                if (result.none { it.packageName == pkg }) {
-                    result.add(IconPackInfo(pkg, label, icon))
-                }
-            }
-        }
-        TraceLogger.i(TAG, "Found ${result.size} icon packs")
-        return result
+                IconPackInfo(pkg, ri.loadLabel(pm).toString(), icon, info.lastUpdateTime)
+            } catch (_: Exception) { null } // removed while enumerating
+        }.toList()
     }
 
     /**
      * 列出指定图标包里的全部图标（来自 appfilter.xml 的 <item> 节点，按 drawable 聚合——
      * 一个图标一格，引用它的 component 全部保留），供 UI 呈现手动选择/浏览图标资产。
      */
-    fun listAllIcons(context: Context, iconPackPkg: String): List<PackIcon> {
+    fun listAllIcons(context: Context, iconPackPkg: String): List<PackIcon>? {
         val result = mutableListOf<PackIconEntry>()
         try {
             val packRes = context.packageManager.getResourcesForApplication(iconPackPkg)
             val xmlId = packRes.getIdentifier("appfilter", "xml", iconPackPkg)
             if (xmlId == 0) return emptyList()
 
-            val xml = packRes.getXml(xmlId)
-            var event = xml.next()
-            while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
-                if (event == org.xmlpull.v1.XmlPullParser.START_TAG && xml.name == "item") {
-                    val comp = xml.getAttributeValue(null, "component")
-                    val drawable = xml.getAttributeValue(null, "drawable")
-                    if (drawable != null) {
-                        val pkg = if (comp != null) extractComponentPackage(comp) else null
-                        result.add(PackIconEntry(
-                            componentRaw = comp ?: "",
-                            componentPackage = pkg,
-                            drawableName = drawable
-                        ))
+            packRes.getXml(xmlId).use { xml ->
+                var event = xml.next()
+                while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                    if (event == org.xmlpull.v1.XmlPullParser.START_TAG && xml.name == "item") {
+                        val comp = xml.getAttributeValue(null, "component")
+                        val drawable = xml.getAttributeValue(null, "drawable")
+                        if (drawable != null) {
+                            val pkg = if (comp != null) extractComponentPackage(comp) else null
+                            result.add(PackIconEntry(
+                                componentRaw = comp ?: "",
+                                componentPackage = pkg,
+                                drawableName = drawable
+                            ))
+                        }
                     }
+                    event = xml.next()
                 }
-                event = xml.next()
             }
         } catch (e: Exception) {
             TraceLogger.w(TAG, "listAllIcons failed: ${e.message}")
+            return null // never expose a partially parsed catalogue
         }
         // Real packs (e.g. Pure) ship duplicate <item> lines (same component+drawable
         // repeated); the browse grid keys on the drawable, so an icon listed twice
@@ -205,11 +212,12 @@ object IconPackEngine {
     private val previewCache = LruCache<String, Bitmap>(512)
     private val decodeDispatcher = kotlinx.coroutines.Dispatchers.IO.limitedParallelism(2)
 
-    private fun packResources(context: Context, iconPackPkg: String): android.content.res.Resources? {
-        packResourcesCache.get(iconPackPkg)?.let { return it }
+    private fun packResources(context: Context, iconPackPkg: String, revision: Long): android.content.res.Resources? {
+        val key = "$iconPackPkg:$revision"
+        packResourcesCache.get(key)?.let { return it }
         return try {
             context.packageManager.getResourcesForApplication(iconPackPkg)
-                .also { packResourcesCache.put(iconPackPkg, it) }
+                .also { packResourcesCache.put(key, it) }
         } catch (e: Exception) {
             null
         }
@@ -218,12 +226,12 @@ object IconPackEngine {
     /** Cached + throttled preview for grid scrolling. Suspends on the
      *  2-permit decode dispatcher; repeat calls hit the LruCache. */
     suspend fun loadIconPreviewCached(
-        context: Context, iconPackPkg: String, drawableName: String, size: Int = 48
+        context: Context, iconPackPkg: String, drawableName: String, size: Int = 48, revision: Long
     ): Bitmap? = kotlinx.coroutines.withContext(decodeDispatcher) {
-        val key = "$iconPackPkg:$drawableName:$size"
+        val key = "$iconPackPkg:$revision:$drawableName:$size"
         previewCache.get(key)?.let { return@withContext it }
         try {
-            val res = packResources(context, iconPackPkg) ?: return@withContext null
+            val res = packResources(context, iconPackPkg, revision) ?: return@withContext null
             val drawableId = res.getIdentifier(drawableName, "drawable", iconPackPkg)
             if (drawableId == 0) return@withContext null
             val drawable = res.getDrawable(drawableId, null) ?: return@withContext null

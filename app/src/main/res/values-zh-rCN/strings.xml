@@ -116,10 +116,23 @@
     <string name="strategy_picp_submit_hint">如果更新后依然没有，你可以给完美图标计划项目提交该应用的图标申请。</string>
     <string name="strategy_picp_submit_btn">前往 GitHub 提交适配申请</string>
     <string name="strategy_asset_open_pack_app">跳转到图标包应用</string>
-    <string name="no_icon_packs_installed">未安装任何图标包，请从 Play 商店安装。</string>
+    <string name="no_icon_packs_installed">没有检测到可用图标包。请安装或启用兼容的图标包后重新检测。</string>
+    <string name="pack_not_available">%1$s 暂不可用。已保存的图标不受影响，可以重新检测或换包。</string>
+    <string name="pack_source_changed">原图已变化或不可用，请重新选择。</string>
+    <string name="pack_catalog_error">无法读取图标包，请重新检测或换包。</string>
+    <string name="pack_reload">重新检测</string>
+    <string name="pack_selected">已选 %1$s · %2$s</string>
+    <string name="pack_locate">定位已选图标</string>
+    <string name="pack_original">原图</string>
+    <string name="pack_no_results">没有匹配的图标</string>
+    <string name="pack_clear_query">清空搜索</string>
+    <string name="pack_glyph_rejected">无法分离图案和底色，请换一个图标。</string>
+    <string name="pack_preview_error">无法读取，请换一个图标。</string>
+    <string name="pack_pick_hint">点选图标，在这里预览通知效果。</string>
+    <string name="pack_change">换包</string>
     <string name="icon_pack_search_hint">搜索图标或应用名</string>
     <string name="select_icon_pack_hint">请选择一个图标包</string>
-    <string name="select_icon_pack">选择图标包</string>
+    <string name="pack_search_short">搜索图标</string>
     <string name="pack_icons_count">%1$s 个图标 · %2$d 条映射</string>
     <string name="strategy_asset_b_label">应用自适应图标分层拆解</string>
     <string name="strategy_asset_b_foreground">前景层 (Logo)</string>
@@ -128,7 +141,6 @@
 
     <string name="asset_picker_title">选择素材</string>
     <string name="asset_picker_apply">应用</string>
-    <string name="asset_picker_apply_blocked">请先选择可用素材（自适应图标、已获取的完美图标，或图标包中的图标）</string>
     <string name="asset_picker_close">关闭</string>
     <string name="asset_sub_adaptive">自适应拆解</string>
     <string name="asset_sub_picp">完美图标</string>

@@ -2,6 +2,8 @@ package io.github.deserthouse.opticon.ui.component
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +16,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.ImageSearch
@@ -76,14 +82,27 @@ fun SourcePickerSheet(
     val selectedSource = selectedFlatSource(
         state.strategy, state.assetSubStrategy, state.algoSource, state.capturedOriginalInUse
     )
-    ModalBottomSheet(onDismissRequest = onDismiss, shape = OptShapes.large) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 24.dp)) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, shape = OptShapes.large,
+        sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+        )
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 stringResource(R.string.source_change_title),
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium,
-                modifier = Modifier.padding(horizontal = 12.dp)
+                modifier = Modifier.weight(1f).padding(start = 8.dp)
             )
-            Spacer(Modifier.size(4.dp))
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.Rounded.Close, stringResource(R.string.asset_picker_close))
+            }
+        }
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp).padding(bottom = 24.dp)
+        ) {
             Text(
                 stringResource(R.string.source_change_hint),
                 style = MaterialTheme.typography.bodySmall,

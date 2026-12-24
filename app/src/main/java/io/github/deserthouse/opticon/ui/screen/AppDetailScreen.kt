@@ -184,6 +184,22 @@ fun AppDetailScreen(
     var pendingPickerSub by rememberSaveable { mutableStateOf<AssetSubStrategy?>(null) } // U-3：回收后预选段不丢
     var showMaterialPicker by remember { mutableStateOf(false) }
     var showEmojiInput by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+
+    // Only one screen owns touch and accessibility focus. Keep the editor and its scroll position.
+    if (showAssetPicker) {
+        AssetPickerScreen(
+            state = state,
+            initialSub = pendingPickerSub,
+            onDismiss = { showAssetPicker = false; pendingPickerSub = null },
+            onConfirm = { sub, pack, drawable, picp, revision ->
+                viewModel.applyAssetSelection(sub, pack, drawable, picp, revision)
+                showAssetPicker = false
+                pendingPickerSub = null
+            }
+        )
+        return
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -219,7 +235,7 @@ fun AppDetailScreen(
                 .wrapContentWidth(Alignment.CenterHorizontally)
                 .widthIn(max = 640.dp)
                 .padding(padding)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(horizontal = 16.dp)
         ) {
             Spacer(Modifier.height(8.dp))
@@ -388,19 +404,6 @@ fun AppDetailScreen(
         )
     }
 
-    // ── Full-screen asset picker (B2/ME-03): draft state, atomic apply ──
-    if (showAssetPicker) {
-        AssetPickerScreen(
-            state = state,
-            initialSub = pendingPickerSub,
-            onDismiss = { showAssetPicker = false; pendingPickerSub = null },
-            onConfirm = { sub, pack, drawable, picp ->
-                viewModel.applyAssetSelection(sub, pack, drawable, picp)
-                showAssetPicker = false
-                pendingPickerSub = null
-            }
-        )
-    }
 }
 
 // ━━━ Source summary row (① in the new layout) ━━
@@ -473,12 +476,14 @@ private fun AssetImportAdjustments(
     val context = LocalContext.current
     // Current asset thumbnail (per sub-strategy)
     // C05（X4）：keys 补 adaptiveForeground——素材晚到时缩略图同步刷新
-    var thumb by remember(state.assetSubStrategy, state.selectedIconPack, state.selectedPackIconDrawable, state.perfectIconsBitmap, state.adaptiveForeground) { mutableStateOf<android.graphics.Bitmap?>(null) }
-    LaunchedEffect(state.assetSubStrategy, state.selectedIconPack, state.selectedPackIconDrawable, state.perfectIconsBitmap, state.adaptiveForeground) {
+    var thumb by remember(state.assetSubStrategy, state.selectedIconPack, state.selectedPackIconDrawable, state.selectedPackRevision, state.perfectIconsBitmap, state.adaptiveForeground) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(state.assetSubStrategy, state.selectedIconPack, state.selectedPackIconDrawable, state.selectedPackRevision, state.perfectIconsBitmap, state.adaptiveForeground) {
         thumb = when (state.assetSubStrategy) {
             io.github.deserthouse.opticon.ui.state.AssetSubStrategy.ICON_PACK ->
                 if (state.selectedIconPack != null && state.selectedPackIconDrawable != null)
-                    IconPackEngine.loadIconPreviewCached(context, state.selectedIconPack!!, state.selectedPackIconDrawable!!, 48)
+                    state.selectedPackRevision?.let { revision ->
+                        IconPackEngine.loadIconPreviewCached(context, state.selectedIconPack!!, state.selectedPackIconDrawable!!, 48, revision)
+                    }
                 else null
             io.github.deserthouse.opticon.ui.state.AssetSubStrategy.PERFECT_ICONS -> state.perfectIconsBitmap
             io.github.deserthouse.opticon.ui.state.AssetSubStrategy.ADAPTIVE_DECOMPOSE -> state.adaptiveForeground

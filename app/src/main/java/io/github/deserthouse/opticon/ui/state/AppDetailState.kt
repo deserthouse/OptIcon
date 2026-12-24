@@ -28,6 +28,7 @@ data class AppDetailState(
     val iconPacksLoaded: Boolean = false,
     val selectedIconPack: String? = null,
     val selectedPackIconDrawable: String? = null,
+    val selectedPackRevision: Long? = null,
     val adaptiveForeground: Bitmap? = null,
     val adaptiveBackground: Bitmap? = null,
     val isAdaptiveIcon: Boolean? = null,

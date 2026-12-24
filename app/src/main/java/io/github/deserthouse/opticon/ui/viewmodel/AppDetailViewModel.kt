@@ -29,6 +29,7 @@ import io.github.deserthouse.opticon.ui.session.EditorSessionCore.SaveOutcome
 import io.github.deserthouse.opticon.ui.session.PreparedIcon
 import io.github.deserthouse.opticon.ui.session.SaveResult
 import io.github.deserthouse.opticon.ui.session.iconConfig
+import io.github.deserthouse.opticon.ui.session.packChoice
 import io.github.deserthouse.opticon.ui.session.saveEditorConfig
 import io.github.deserthouse.opticon.ui.state.AlgoSource
 import io.github.deserthouse.opticon.ui.state.AppDetailState
@@ -250,7 +251,8 @@ class AppDetailViewModel(
         sub: AssetSubStrategy,
         iconPack: String?,
         drawable: String?,
-        picpBitmap: Bitmap? = null
+        picpBitmap: Bitmap? = null,
+        revision: Long? = null
     ) {
         changeSource {
             val newPicp = picpBitmap ?: it.perfectIconsBitmap
@@ -258,6 +260,7 @@ class AppDetailViewModel(
                 assetSubStrategy = sub,
                 selectedIconPack = iconPack,
                 selectedPackIconDrawable = drawable,
+                selectedPackRevision = revision,
                 perfectIconsBitmap = newPicp,
                 capturedOriginalInUse = false
             )
@@ -642,8 +645,23 @@ class AppDetailViewModel(
                     saveEditorConfig(
                         next, PublishTransaction.coreOf(ctx),
                         AppIconConfigRepository::load, AppIconConfigRepository::save,
-                        prepareIcon = { old ->
-                            val baked = bakeCurrentState(ctx, s)
+                        prepareIcon = prepare@{ old ->
+                            val baked = if (s.strategy == IconStrategy.ASSET_IMPORT &&
+                                s.assetSubStrategy == AssetSubStrategy.ICON_PACK
+                            ) {
+                                val choice = s.packChoice()
+                                choice?.verified(
+                                    currentRevision = { IconPackEngine.currentRevision(ctx, choice.pack) },
+                                    contains = {
+                                        IconPackEngine.listAllIcons(ctx, choice.pack)
+                                            ?.any { it.drawableName == choice.drawable } == true
+                                    },
+                                    read = { bakeCurrentState(ctx, s) }
+                                ) ?: run {
+                                    failure = R.string.pack_source_changed
+                                    return@prepare null
+                                }
+                            } else bakeCurrentState(ctx, s)
                             val bitmap = baked.bitmap
                             if (bitmap == null) {
                                 failure = when {

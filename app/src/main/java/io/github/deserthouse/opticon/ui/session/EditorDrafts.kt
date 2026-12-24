@@ -49,10 +49,13 @@ internal class EditorDrafts(
         committed = baseline
         val raw = handle.get<String>("draft_${saved.pkg}")
         val restored = raw?.let { decodeDraft(it, baseline) }
-        val current = if (restored == null) initial else initial.withConfig(restored)
+        val config = restored ?: baseline
+        val revision = restored?.let { handle.get<Long>("packRevision_${saved.pkg}") }
+            ?: base.iconPacks.find { it.packageName == config.iconPackPkg }?.revision
+        val current = initial.withConfig(config).copy(selectedPackRevision = revision)
         if (current.iconConfig() != baseline) session.touch()
-        remember(current.iconConfig())
         state.value = current
+        remember(current)
     }
 
     fun edit(change: (AppDetailState) -> AppDetailState) {
@@ -60,14 +63,18 @@ internal class EditorDrafts(
         // StateFlow 可能重试 change，递增版本和写入 Bundle 只能在成功更新后做一次。
         val next = state.updateAndGet(change)
         session.touch()
-        remember(next.iconConfig())
+        remember(next)
     }
 
-    private fun remember(current: AppIconConfig) {
+    private fun remember(editor: AppDetailState) {
+        val current = editor.iconConfig()
         val key = "draft_${current.pkg}"
         // 若用户在保存中改回旧值，稍后旧值将不再是基准，必须保留这次编辑。
         dirty.value = saving || current != committed
-        if (dirty.value) handle[key] = current.toJson() else handle.remove<String>(key)
+        if (dirty.value) {
+            handle[key] = current.toJson()
+            handle["packRevision_${current.pkg}"] = editor.selectedPackRevision
+        } else discard()
     }
 
     fun startSave(): Long {
@@ -82,13 +89,14 @@ internal class EditorDrafts(
         when (result) {
             SaveOutcome.Saved, SaveOutcome.SavedExit -> discard()
             SaveOutcome.SavedStayDirty -> dirty.value = true
-            SaveOutcome.Failed -> remember(state.value.iconConfig())
+            SaveOutcome.Failed -> remember(state.value)
         }
         return result
     }
 
     fun discard() {
         handle.remove<String>("draft_${state.value.packageName}")
+        handle.remove<Long>("packRevision_${state.value.packageName}")
         dirty.value = false
     }
 }
