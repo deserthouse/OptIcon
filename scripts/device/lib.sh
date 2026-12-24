@@ -133,6 +133,7 @@ game_running() {  # 输出在跑的游戏进程名（一行）；没有则无输
   return 1
 }
 HOST_BUSY_WHY=""
+HOST_OTHER_EMU_BUSY=0
 # 别的会话的模拟器占多少 CPU（百分比，100 = 一个核；scripts/device/other_emu_cpu.ps1）。
 # 2026-12-01 一下午三次被测应用 ANR，主线程都卡在等渲染线程上，每次都赶上另一台无窗口模拟器占着 1.5 个核：
 # 那时总 CPU 才 30%~50%，只看总 CPU 的闸拦不住。别的模拟器忙就不跑。
@@ -141,6 +142,7 @@ host_busy() {  # 退出码 0 = 宿主机忙，原因写进 HOST_BUSY_WHY。先�
                # CPU 都过高、或别的模拟器一直占着不少于 OTHER_EMU_MAX（默认 80，即 0.8 个核）
   local i h game o high obusy omax   # 两项都要连续三次采样都超才算——别的实例开机、杀毒扫描这类瞬时尖峰不算
   HOST_BUSY_WHY=""
+  HOST_OTHER_EMU_BUSY=0
   game=$(game_running)
   if [ -n "$game" ]; then HOST_BUSY_WHY="宿主机上有游戏进程（$game）"; return 0; fi
   omax="${OTHER_EMU_MAX:-80}"; high=0; obusy=0; h=""; o=""
@@ -155,8 +157,23 @@ host_busy() {  # 退出码 0 = 宿主机忙，原因写进 HOST_BUSY_WHY。先�
     HOST_BUSY_WHY="CPU 连续三次采样都不低于 ${HOST_CPU_MAX:-60}%（最后一次 ${h%%,*}%）"; return 0
   fi
   if [ "$obusy" -eq 3 ]; then
+    HOST_OTHER_EMU_BUSY=1
     HOST_BUSY_WHY="别的会话的模拟器连续三次采样都占着不少于 ${omax}% CPU（最后一次 ${o}%；一个核 = 100%）"; return 0
   fi
+  return 1
+}
+
+# 仅在显式指定时等待其它模拟器空闲。每次重新经过整道闸，游戏或宿主 CPU 过高仍立即中止。
+host_still_busy() {
+  local retries="${OTHER_EMU_WAIT_ROUNDS:-0}" round=0
+  [[ "$retries" =~ ^[1-9][0-9]?$ ]] || retries=0
+  while host_busy; do
+    [ "$HOST_OTHER_EMU_BUSY" = 1 ] && [ "$round" -lt "$retries" ] || return 0
+    round=$((round + 1))
+    note "等待其它模拟器空闲（$round/$retries）" "$HOST_BUSY_WHY"
+    log "$HOST_BUSY_WHY，30 秒后重新检查（$round/$retries）"
+    sleep 30 || return 0
+  done
   return 1
 }
 

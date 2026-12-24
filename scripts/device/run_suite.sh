@@ -1458,7 +1458,7 @@ setup() {
   local h r; h=$(host_load); r="${h#*,}"
   note "环境：宿主机负载（开始时）" "CPU ${h%%,*}%，提交率 ${r%%,*}%，硬缺页 ${r#*,} 每秒"
   if [ "${SUITE_ALLOW_LOADED_HOST:-0}" != "1" ]; then
-    check "宿主机空闲（没有游戏进程；CPU 连续三次采样都低于 60%）" not host_busy \
+    check "宿主机空闲（没有游戏进程；CPU 连续三次采样都低于 60%）" not host_still_busy \
       || { log "$HOST_BUSY_WHY，不跑。等宿主空闲再试；确要跑设 SUITE_ALLOW_LOADED_HOST=1"; return 1; }
   fi
   check "被测包已安装" as pm path "$PKG"
@@ -1637,7 +1637,7 @@ for s in d1 d2 d3 d4 d5 d6 d6b d7 d8 d9 d10 d10b d11 d12 d13 d14 d15 d16 d17 d18
   want "$s" || continue
   if [ "$DEVICE_DEAD" = "1" ]; then log "设备已经不接收点击，$s 不跑了"; continue; fi
   h=$(host_load); r="${h#*,}"
-  if [ "${SUITE_ALLOW_LOADED_HOST:-0}" != "1" ] && host_busy; then   # 跑到一半宿主机忙起来（或开了游戏）也得停
+  if [ "${SUITE_ALLOW_LOADED_HOST:-0}" != "1" ] && host_still_busy; then
     note "宿主机负载（$s 之前）" "$HOST_BUSY_WHY；CPU ${h%%,*}%，提交率 ${r%%,*}%，硬缺页 ${r#*,} 每秒"
     check "宿主机空闲（$s 之前：没有游戏进程，CPU 连续三次采样都低于 60%）" false
     log "$HOST_BUSY_WHY，终止。等宿主空闲再跑"

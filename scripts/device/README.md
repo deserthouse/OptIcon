@@ -14,6 +14,8 @@ bash scripts/device/run_suite.sh --only d1,d4    # 只跑指定场景
 bash scripts/device/run_suite.sh --skip d6b      # 跳过（d6b 最慢；d5 / d6 / d10 / d13 / d14 需要外网，d15 还要下几百 MB）
 ```
 
+与其它模拟器共用宿主机时，可设置 `OTHER_EMU_WAIT_ROUNDS=12`。仅在其它模拟器连续三次过忙时，等待 30 秒再从头检查负载，每个场景开始前最多等待指定轮数（1–99，默认 0）。每轮写入报告。等待用尽、运行游戏或宿主机 CPU 持续过高仍会中止，不重试已经执行的场景。
+
 报告在 `tests/device-reports/<时间>/REPORT.md`（不入库），截图、界面树与各阶段日志在同一目录。退出码非零 = 有检查点失败，或还原没做成。
 
 - **整跑要带窗口，外面套一层总超时**：`timeout 6000 bash scripts/device/run_suite.sh`。d6b 会设锁屏密码再重启，无窗口模式下这一步开不了机——2026-11-29 实证：`-no-window -gpu swiftshader_indirect` 能跑其余场景，但设了密码之后 `sys.boot_completed` 一直不置位、系统界面进程始终没起来；带窗口（本机 `hw.gpu.mode=host`）正常。不带 `-gpu` 的无窗口更不能用（首次渲染时挂死）。套件现在在 d6b 开机没完成（200 秒）时当场判失败并终止，但套件里的 adb 调用没有逐条时限，半启动的设备上仍可能有不返回的调用，所以总超时不能省。
