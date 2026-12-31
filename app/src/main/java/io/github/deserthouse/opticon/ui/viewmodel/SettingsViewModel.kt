@@ -186,7 +186,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 val probed = withContext(Dispatchers.IO) {
                     checkRoot()?.also { rootCache = System.currentTimeMillis() to it }
                 }
-                // 等到上限也没应答（null）：不下结论、不进缓存，这一行回到「未检测」
+                // 等到上限也没应答（null）：不下结论，这一行回到「未检测」；旧缓存一并作废，免得下次进设置
+                // 又从缓存里回到先前的「可用」
+                if (probed == null) rootCache = null
                 _rootAvailable.value = probed
             } finally {
                 _rootChecking.value = false
