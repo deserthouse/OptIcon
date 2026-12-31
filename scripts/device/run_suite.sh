@@ -481,14 +481,23 @@ anip_restore() {
   local st attempt
   # 上游网络偶发不稳（2026-11-30 整跑：发布清单 15 秒超时，退回整库又遇连接被切）：这一步的目的是把规则库放回去，
   # 不是测网络——只对「下载失败」重试，最多三次、每次 20 秒后，每一次都记进报告。别的结局不重试。
+  # 2027-01-01 整跑：清单超时之后整库下载成功，规则库回到了真实上游、来历却记成整库通道，下面的「来自官方发布通道」
+  # 判了失败。同样是上游网络造成的，同样重试——认的是日志里的那两句（清单请求失败 + 取字节失败），别的退回不重试。
+  local why
   for attempt in 1 2 3; do
     anip_prefs "$1-restore"
     clear_logs
     rule_sync || { check "$1 还原：打开设置页并找到同步按钮" false; return; }
     st=$(rule_wait)
-    case "$st" in *"Download failed"*) ;; *) break;; esac
+    why=""
+    case "$st" in *"Download failed"*) why="下载失败";; esac
+    if [ -z "$why" ] && hook_has "release channel unavailable (manifest request failed)" \
+       && hook_has "fetchBytesBounded failed" && ! grep_has "$(rule_source)" '"channel":"release"'; then
+      why="发布清单没取到，退回了整库"
+    fi
+    [ -n "$why" ] || break
     [ "$attempt" -lt 3 ] || break
-    note "$1 还原：第 $attempt 次尝试「下载失败」（上游网络），20 秒后重试" "$(hook_logs | grep -m1 'OptIcon/Net' | sed 's/^.*OptIcon\/Net: //' | cut -c1-160)"
+    note "$1 还原：第 $attempt 次尝试「$why」（上游网络），20 秒后重试" "$(hook_logs | grep -m1 'OptIcon/Net' | sed 's/^.*OptIcon\/Net: //' | cut -c1-160)"
     sleep 20
   done
   note "$1 还原后的状态行" "$st（第 $attempt 次尝试）"
