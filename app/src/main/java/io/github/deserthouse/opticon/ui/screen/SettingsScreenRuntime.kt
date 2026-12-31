@@ -108,7 +108,9 @@ internal fun RuntimeStatusCard(
     lsposedActive: Boolean?,
     rootAvailable: Boolean?,
     rechecking: Boolean,
-    onRecheck: () -> Unit
+    rootChecking: Boolean,
+    onRecheck: () -> Unit,
+    onRecheckRoot: () -> Unit
 ) {
     SettingsCard {
         StatusRow(
@@ -128,19 +130,21 @@ internal fun RuntimeStatusCard(
         // F4 (2026-10-07 visual audit): inset to 16dp matching every other
         // card on this screen — the full-bleed divider was the lone outlier.
         HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+        // ST-01（2027-01-01）：进设置不再自动请求 su。没探测过就是「未检测」，这一行自己的刷新才真的去问。
         StatusRow(
             iconKind = StatusIconKind.ROOT,
             title = stringResource(R.string.root_status_title),
             statusText = when {
-                rechecking && rootAvailable == null -> stringResource(R.string.root_status_checking)
-                rootAvailable == null -> stringResource(R.string.root_status_checking)
-                rootAvailable -> stringResource(R.string.root_status_active)
-                else -> stringResource(R.string.root_status_inactive)
+                rootChecking -> stringResource(R.string.root_status_checking)
+                rootAvailable == true -> stringResource(R.string.root_status_active)
+                rootAvailable == false -> stringResource(R.string.root_status_inactive)
+                else -> stringResource(R.string.root_status_unknown)
             },
             active = rootAvailable,
-            checking = rechecking || rootAvailable == null,
-            onRecheck = onRecheck,
-            inactiveIsNeutral = true
+            checking = rootChecking,
+            onRecheck = onRecheckRoot,
+            inactiveIsNeutral = true,
+            hint = if (rootAvailable == null) stringResource(R.string.root_status_unknown_hint) else null
         )
     }
 }

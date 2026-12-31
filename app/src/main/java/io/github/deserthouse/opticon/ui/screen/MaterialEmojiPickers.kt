@@ -1,6 +1,7 @@
 package io.github.deserthouse.opticon.ui.screen
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -10,12 +11,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import io.github.deserthouse.opticon.R
 import io.github.deserthouse.opticon.ui.component.renderVectorBitmap
@@ -24,11 +29,14 @@ import io.github.deserthouse.opticon.ui.theme.OptShapes
 /**
  * T4-A：Material 图标库选择器（ModalBottomSheet）——按类别分段展示（标题占满整行、类别名本地化，批 W W5），
  * 点击时才把该图标渲染成位图（renderVectorBitmap）并回传 VM 持久化——格子里只留 painter（批 W U18）。
+ *
+ * @param current 当前生效的图标名（来源是 Material 图标库时才有），对应的格子标成已选中
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MaterialIconPickerSheet(
     onDismiss: () -> Unit,
+    current: String? = null,
     onPick: (name: String, rendered: Bitmap) -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, shape = OptShapes.large) {
@@ -51,7 +59,9 @@ fun MaterialIconPickerSheet(
                             )
                         }
                         is MaterialGridRow.Cell -> item(key = row.key) {
-                            MaterialIconCell(icon = row.icon, name = row.name, onPick = onPick)
+                            MaterialIconCell(
+                                icon = row.icon, name = row.name, selected = row.name == current, onPick = onPick
+                            )
                         }
                     }
                 }
@@ -61,15 +71,31 @@ fun MaterialIconPickerSheet(
 }
 
 @Composable
-private fun MaterialIconCell(icon: ImageVector, name: String, onPick: (String, Bitmap) -> Unit) {
+private fun MaterialIconCell(
+    icon: ImageVector,
+    name: String,
+    selected: Boolean,
+    onPick: (String, Bitmap) -> Unit
+) {
     // 批 W U18：格子里只留 painter，点了才渲染成位图——原先每个可见格子都预先捕获一张 96×96 的位图
     val painter = rememberVectorPainter(icon)
+    // 读屏念的是本地化的图标名（OI26-04，2027-01-01）；图标自己只带这一条说明，不再另念一遍
+    val labelRes = materialIconLabelRes(name)
+    val label = if (labelRes == 0) name else stringResource(labelRes)
+    val pickLabel = stringResource(R.string.material_pick_action)
     Box(
         Modifier.fillMaxWidth().padding(4.dp).clip(OptShapes.small)
-            .clickable { onPick(name, renderVectorBitmap(painter)) }.padding(12.dp),
+            // 当前生效的图标描一圈主色边——原先选中与否在网格里看不出来
+            .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, OptShapes.small) else Modifier)
+            .clickable(onClickLabel = pickLabel) { onPick(name, renderVectorBitmap(painter)) }
+            .padding(12.dp)
+            .semantics { this.selected = selected },
         contentAlignment = Alignment.Center
     ) {
-        Icon(painter, contentDescription = null, modifier = Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(
+            painter, contentDescription = label, modifier = Modifier.size(28.dp),
+            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -82,7 +108,9 @@ fun EmojiInputDialog(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var text by remember { mutableStateOf(initial) }
+    // 输到一半的内容不是已确认的草稿：换深浅色、旋转、进程被回收之后都要原样回来（OI26-14，2027-01-01），
+    // 取消才丢弃。按 TextFieldValue 存，光标与选区也一起回来。
+    var text by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(initial)) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.algo_source_emoji)) },
@@ -95,7 +123,7 @@ fun EmojiInputDialog(
             )
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(text) }) { Text(stringResource(R.string.ok_label)) }
+            TextButton(onClick = { onConfirm(text.text) }) { Text(stringResource(R.string.ok_label)) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }

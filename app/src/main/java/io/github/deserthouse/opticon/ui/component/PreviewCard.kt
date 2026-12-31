@@ -213,11 +213,13 @@ fun PreviewCard(
                 )
             }
 
-            // Bottom legend — U-4: weight-split columns keep each label on one
-            // line at large font scales (the old SpaceBetween let labels wrap and
-            // the dot drifted off the first line). That only holds while each
-            // half is wide enough; past that the two entries stack and wrap
-            // instead of being cut to their first few letters (visual audit V02).
+            // Bottom legend — the fit is measured, not assumed: one row only while
+            // both labels fit on one line each with a minimum gap between them,
+            // otherwise the two entries stack and wrap instead of being cut to
+            // their first few letters (visual audit V02). One row puts the first
+            // entry at the start and the second at the end — the weight-split
+            // columns of U-4 left only ~8 dp between them at the default
+            // English width (visual review 2027-01-01).
             val legendIcon = stringResource(io.github.deserthouse.opticon.R.string.preview_legend_icon)
             val legendEdge = stringResource(io.github.deserthouse.opticon.R.string.preview_legend_edge)
             BoxWithConstraints(
@@ -231,22 +233,23 @@ fun PreviewCard(
                 val textMeasurer = rememberTextMeasurer()
                 val legendStyle = MaterialTheme.typography.labelSmall
                 val dotPx = with(density) { (8.dp + 4.dp).roundToPx() }
+                val gapPx = with(density) { LegendGap.roundToPx() }
                 val available = constraints.maxWidth
                 val oneRow = remember(
                     available, legendIcon, legendEdge, legendStyle, density, fontFamilyResolver,
-                    layoutDirection, textMeasurer, dotPx
+                    layoutDirection, textMeasurer, dotPx, gapPx
                 ) {
                     fun width(label: String) = textMeasurer.measure(
-                        AnnotatedString(label), legendStyle.copy(fontSize = 10.sp), maxLines = 1,
+                        AnnotatedString(label), legendStyle.copy(fontSize = LegendFontSize), maxLines = 1,
                         density = density, fontFamilyResolver = fontFamilyResolver,
                         layoutDirection = layoutDirection
                     ).size.width
-                    legendsFitOneRow(available, width(legendIcon), width(legendEdge), dotPx)
+                    legendsFitOneRow(available, width(legendIcon), width(legendEdge), dotPx, gapPx)
                 }
                 if (oneRow) {
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        LegendDot(color = Color(0xFFFFFFFF), label = legendIcon, modifier = Modifier.weight(1f))
-                        LegendDot(color = Color(0xCCCCCCCC.toInt()), label = legendEdge, modifier = Modifier.weight(1f))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        LegendDot(color = Color(0xFFFFFFFF), label = legendIcon)
+                        LegendDot(color = Color(0xCCCCCCCC.toInt()), label = legendEdge)
                     }
                 } else {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -271,16 +274,15 @@ internal fun headerFitsOneRow(
     labelGapPx: Int
 ): Boolean = titlePx + gapPx + labelPx + labelGapPx + buttonPx <= availablePx
 
-/** 两条图例各占一半时放不放得下：每一半都要容下色点、色点与文字的间距和整条文字。单位都是像素。 */
+/** 两条图例排成一行放不放得下：两段「色点 + 文字」加上中间的最小间隔，不超过可用宽度。
+ *  单位都是像素。 */
 internal fun legendsFitOneRow(
     availablePx: Int,
     firstLabelPx: Int,
     secondLabelPx: Int,
-    dotPx: Int
-): Boolean {
-    val half = availablePx / 2
-    return dotPx + firstLabelPx <= half && dotPx + secondLabelPx <= half
-}
+    dotPx: Int,
+    gapPx: Int
+): Boolean = dotPx + firstLabelPx + gapPx + dotPx + secondLabelPx <= availablePx
 
 /**
  * 标题行。放得下就维持单行——标题在左，模式标签与图标在右，和改动前一样；放不下时标题独占一行，
@@ -437,19 +439,55 @@ private fun DrawScope.drawIcon(bitmap: Bitmap, tintColor: Color) {
     )
 }
 
+/** 图例文字的字号：labelSmall 的行高配 10 sp 的字。 */
+private val LegendFontSize = 10.sp
+
+/** 两条图例排成一行时，中间至少留这么宽。 */
+private val LegendGap = 24.dp
+
+/** 拉丁文字：小写字母的中线在基线上方大约这么多（Roboto 的 x 字高是 0.53 em，取一半）。 */
+private const val X_CENTER_FRACTION = 0.26f
+
+/** 汉字（及假名、全角标点）：字面的中心在基线上方大约这么多。汉字比小写字母高，按拉丁算色点会偏低。 */
+private const val CJK_CENTRE_FRACTION = 0.38f
+
+/** 色点对齐文字的哪条线：文字里有汉字、假名或全角标点就按字面的中心，否则按小写字母的中线。 */
+internal fun legendCentreFraction(label: String): Float =
+    if (label.any { c ->
+            val code = c.code
+            code in 0x2E80..0x9FFF || code in 0xAC00..0xD7AF || code in 0xF900..0xFAFF || code in 0xFF00..0xFFEF
+        }) CJK_CENTRE_FRACTION else X_CENTER_FRACTION
+
 /** 图例的一条。wrap = false 时只有一行（放得下才这么排，见 legendsFitOneRow）；wrap = true 时文字换行，
- *  色点对齐第一行的中线。 */
+ *  色点对齐第一行文字的视觉中线。 */
 @Composable
 private fun LegendDot(color: Color, label: String, modifier: Modifier = Modifier, wrap: Boolean = false) {
-    // labelSmall 的行高减去色点的高度，余下的上下均分
-    val dotTop = with(LocalDensity.current) {
-        val lineHeight = MaterialTheme.typography.labelSmall.lineHeight.takeOrElse { OptTypeAdjustments.hintLine }
-        ((lineHeight.toPx() - 8.dp.toPx()) / 2f).coerceAtLeast(0f).toDp()
+    // 色点的中心落在第一条文字的视觉中线上：拉丁文字是小写字母的中线，汉字是字面的中心（见 legendCentreFraction）。
+    // 按行框居中是不够的：字比行高小得多时（2.0 倍字体下 10 sp 的字落在 32 sp 的行里），色点会比字母的中线
+    // 高出约 3 dp（视觉审查 2027-01-01）。基线在排之前先量出来，第一帧就在对的位置上。
+    val density = LocalDensity.current
+    val fontFamilyResolver = LocalFontFamilyResolver.current
+    val layoutDirection = LocalLayoutDirection.current
+    val textMeasurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelSmall
+    val dotTop = remember(label, style, density, fontFamilyResolver, layoutDirection, textMeasurer) {
+        with(density) {
+            val lineHeight = style.lineHeight.takeOrElse { OptTypeAdjustments.hintLine }
+            // 量不出基线（空文字）时退回行框居中
+            val centered = ((lineHeight.toPx() - 8.dp.toPx()) / 2f).coerceAtLeast(0f)
+            val baseline = if (label.isEmpty()) null else textMeasurer.measure(
+                AnnotatedString(label), style.copy(fontSize = LegendFontSize), maxLines = 1,
+                density = density, fontFamilyResolver = fontFamilyResolver, layoutDirection = layoutDirection
+            ).firstBaseline
+            val top = if (baseline == null || baseline.isNaN()) centered
+                      else baseline - legendCentreFraction(label) * LegendFontSize.toPx() - 8.dp.toPx() / 2f
+            top.coerceAtLeast(0f).toDp()
+        }
     }
-    Row(modifier = modifier, verticalAlignment = if (wrap) Alignment.Top else Alignment.CenterVertically) {
+    Row(modifier = modifier, verticalAlignment = Alignment.Top) {
         // E4: the white dot sits on a white card — a 1dp variant outline
         // keeps both legend swatches visible in light theme.
-        Box(modifier = Modifier.padding(top = if (wrap) dotTop else 0.dp)) {
+        Box(modifier = Modifier.padding(top = dotTop)) {
             Surface(
                 modifier = Modifier
                     .size(8.dp)
@@ -467,7 +505,7 @@ private fun LegendDot(color: Color, label: String, modifier: Modifier = Modifier
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 10.sp,
+            fontSize = LegendFontSize,
             modifier = if (wrap) Modifier.weight(1f, fill = false) else Modifier,
             maxLines = if (wrap) Int.MAX_VALUE else 1,
             overflow = if (wrap) androidx.compose.ui.text.style.TextOverflow.Clip

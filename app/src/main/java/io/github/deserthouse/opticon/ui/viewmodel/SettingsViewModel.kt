@@ -28,6 +28,14 @@ internal sealed interface RestartResult {
     data class Error(val message: String) : RestartResult
 }
 
+/** 重启系统界面的结局能不能说明 Root 状态：重启成功=有；连 su 都起不来=没有；其余（命令失败、超时）说明不了——
+ *  命令失败可能是 su 被拒，也可能是 kill 自己没成，不能当成「没有 Root」。 */
+internal fun rootFromRestart(r: RestartResult): Boolean? = when (r) {
+    is RestartResult.Ok -> true
+    is RestartResult.Error -> false
+    else -> null
+}
+
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
@@ -75,11 +83,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
          *  before first frame. */
         val dynamicColorFlow = MutableStateFlow(true)
 
-        /** Root 检测 — InstallerX Revived 风格: 实际执行 su -c 命令验证 (3s 超时)。
+        /** 等 su 应答的上限。原先是 3 秒：授权弹窗还没点，就判成了「没有 Root」还缓存 5 分钟。ST-01 之后进设置不再
+         *  先请求一次，手动刷新与重启系统界面都可能赶上管理器第一次弹窗——管理器自己的请求超时最长可设到 60 秒，
+         *  这里给到 65 秒：管理器替用户拒掉之后 su 立刻返回，正常授权也是秒回，只有弹窗一直没人点才会等到上限。 */
+        private const val SU_WAIT_SECONDS = 65L
+
+        /** Root 检测 — InstallerX Revived 风格: 实际执行 su -c 命令验证。
          *  OI-16: output drain runs on a reader thread so waitFor's deadline
          *  covers the whole call — a su that never closes its output stream
-         *  used to block past the timeout on readText(). */
-        fun checkRoot(): Boolean {
+         *  used to block past the timeout on readText().
+         *  @return true / false = 探到了；null = 等到上限 su 还没应答（多半是授权弹窗没人点），说明不了有没有 Root */
+        fun checkRoot(): Boolean? {
             val paths = "/data/adb/ksu/bin:/data/adb/ap/bin:/data/adb/magisk/bin"
             return try {
                 val proc = ProcessBuilder("su", "-c", "export PATH=\$PATH:$paths && echo ok")
@@ -90,8 +104,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     try { output.set(proc.inputStream.bufferedReader().readText()) } catch (_: Exception) {}
                 }
                 reader.start()
-                val exited = proc.waitFor(3, TimeUnit.SECONDS)
-                if (!exited) { proc.destroy(); reader.join(500); return false }
+                val exited = proc.waitFor(SU_WAIT_SECONDS, TimeUnit.SECONDS)
+                if (!exited) { proc.destroy(); reader.join(500); return null }
                 reader.join(500)
                 output.get()?.contains("ok") ?: false
             } catch (e: Exception) { false }
@@ -106,6 +120,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     private val _rechecking = MutableStateFlow(false)
     val rechecking: StateFlow<Boolean> = _rechecking.asStateFlow()
+
+    /** Root 那一行自己的「检测中」：只有它真的在执行 su 时才转圈（与 LSPosed 的重检分开，ST-01） */
+    private val _rootChecking = MutableStateFlow(false)
+    val rootChecking: StateFlow<Boolean> = _rootChecking.asStateFlow()
 
     init {
         // 构造期启动的协程一律用 launchAfterInit：保证协程体在构造完成之后才开始
@@ -142,40 +160,61 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    /** 手动重检: LSPosed 活性 + Root 可用性 (状态卡刷新按钮)。
-     *  Root 探测每次进设置都会弹系统的 su 授权/拒绝 toast（Magisk 行为），
-     *  自动路径走 5 分钟缓存，只有手动刷新才强制执行 su。 */
-    fun recheckStatuses(force: Boolean = false) {
+    /** 重检 LSPosed 活性；Root 状态只取 5 分钟内的缓存。
+     *  ST-01（2027-01-01）：这里不执行 su——构造期每次进设置都调它，等于每开一次设置页就向 Root 管理器
+     *  请求一次授权。没有缓存时 Root 那一行显示「未检测」，等用户点它自己的刷新（[recheckRoot]）
+     *  或重启系统界面。 */
+    fun recheckStatuses() {
         if (_rechecking.value) return
         viewModelScope.launch {
             val app = getApplication<Application>()
             _rechecking.value = true
             val lsposed = withContext(Dispatchers.IO) { checkLsposed(app) }
             _lsposedActive.value = lsposed
-            val cached = rootCache
-            val root = if (!force && cached != null &&
-                System.currentTimeMillis() - cached.first < ROOT_CACHE_MS
-            ) cached.second
-            else withContext(Dispatchers.IO) {
-                checkRoot().also { rootCache = System.currentTimeMillis() to it }
-            }
-            _rootAvailable.value = root
+            // Root 那一行这里只回填缓存（重建后的新 VM），已经有值就保持原样——它的刷新归 recheckRoot
+            _rootAvailable.value = _rootAvailable.value ?: cachedRoot()
             _rechecking.value = false
         }
     }
+
+    /** 用户点了 Root 那一行的刷新：真的执行 su（Root 管理器可能弹授权提示），结果进缓存。 */
+    fun recheckRoot() {
+        if (_rootChecking.value) return
+        viewModelScope.launch {
+            _rootChecking.value = true
+            try {
+                val probed = withContext(Dispatchers.IO) {
+                    checkRoot()?.also { rootCache = System.currentTimeMillis() to it }
+                }
+                // 等到上限也没应答（null）：不下结论、不进缓存，这一行回到「未检测」
+                _rootAvailable.value = probed
+            } finally {
+                _rootChecking.value = false
+            }
+        }
+    }
+
+    /** 5 分钟内探测过的 Root 结果；过期或没探测过就是 null。 */
+    private fun cachedRoot(): Boolean? =
+        rootCache?.takeIf { System.currentTimeMillis() - it.first < ROOT_CACHE_MS }?.second
 
     // ━━━ SystemUI 重启（Q20 自 UI remember 下沉） ━━━
 
     private val _restartState = MutableStateFlow<RestartResult?>(null)
     internal val restartState: StateFlow<RestartResult?> = _restartState.asStateFlow()
 
-    /** 确认对话框点击后触发；Running 期间重入被忽略。成功行静默 6s 自清。 */
+    /** 确认对话框点击后触发；Running 期间重入被忽略。成功行静默 6s 自清。
+     *  重启本身就是一次 su 调用，结局能说明 Root 状态时顺手记下（见 [rootFromRestart]）。 */
     fun restartSystemUi() {
         if (_restartState.value is RestartResult.Running) return
         viewModelScope.launch {
             _restartState.value = RestartResult.Running
             val r = doRestartSystemUi()
             _restartState.value = r
+            rootFromRestart(r)?.let { root ->
+                rootCache = System.currentTimeMillis() to root
+                _rootAvailable.value = root
+            }
             if (r is RestartResult.Ok) {
                 kotlinx.coroutines.delay(6000)
                 if (_restartState.value === r) _restartState.value = null
@@ -196,12 +235,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             val proc = ProcessBuilder("su", "-c", "kill \$(pidof com.android.systemui)")
                 .redirectErrorStream(true)
                 .start()
-            // OI-16: drain output off-thread so waitFor's 5s deadline actually
+            // OI-16: drain output off-thread so waitFor's deadline actually
             // bounds the whole call even when su never closes its stdout.
             val outputRef = java.util.concurrent.atomic.AtomicReference<String>("")
             val drained = Thread { try { outputRef.set(proc.inputStream.bufferedReader().readText().trim()) } catch (_: Exception) {} }
             drained.start()
-            val exited = proc.waitFor(5, TimeUnit.SECONDS)
+            // 等待上限与 checkRoot 同一个理由：用户确认之后 su 可能先弹授权窗口（见 SU_WAIT_SECONDS）
+            val exited = proc.waitFor(SU_WAIT_SECONDS, TimeUnit.SECONDS)
             if (!exited) {
                 proc.destroy()
                 RestartResult.Failed(-1, "timeout")

@@ -93,6 +93,7 @@ fun SettingsScreen(navController: NavController, viewModel: SettingsViewModel = 
     val lsposedActive by viewModel.lsposedActive.collectAsState()
     val rootAvailable by viewModel.rootAvailable.collectAsState()
     val rechecking by viewModel.rechecking.collectAsState()
+    val rootChecking by viewModel.rootChecking.collectAsState()
     val aniaSyncFailed by viewModel.aniaSyncFailed.collectAsState()
     val picpSyncFailed by viewModel.picpSyncFailed.collectAsState()
     val emojiUnlocked by viewModel.emojiUnlocked.collectAsState()
@@ -154,8 +155,12 @@ fun SettingsScreen(navController: NavController, viewModel: SettingsViewModel = 
         Column(Modifier.fillMaxSize().widthIn(max = 640.dp).padding(padding).padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
             Spacer(Modifier.height(12.dp))
 
-            // ── 状态区 ──
-            RuntimeStatusCard(lsposedActive, rootAvailable, rechecking) { viewModel.recheckStatuses(force = true) }
+            // ── 状态区 ──（ST-01：两行各有自己的刷新，只有 Root 那一行会请求 su）
+            RuntimeStatusCard(
+                lsposedActive, rootAvailable, rechecking, rootChecking,
+                onRecheck = { viewModel.recheckStatuses() },
+                onRecheckRoot = { viewModel.recheckRoot() }
+            )
 
             // ── 模块控制 ──
             SectionTitle(stringResource(R.string.module_control))
@@ -375,7 +380,8 @@ fun SettingsScreen(navController: NavController, viewModel: SettingsViewModel = 
                     if (emojiUnlocked) {
                         Icon(
                             if (easterEggExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            stringResource(R.string.hero_status_cd),
+                            // 说的是这张卡点下去会发生什么（OI26-04）；原先借用了首页状态徽章的说明
+                            stringResource(if (easterEggExpanded) R.string.about_show_less else R.string.about_show_more),
                             Modifier.padding(start = 8.dp),
                             tint = MaterialTheme.colorScheme.primary
                         )
@@ -406,7 +412,7 @@ fun SettingsScreen(navController: NavController, viewModel: SettingsViewModel = 
                     )
                     Spacer(Modifier.weight(1f))
                     Icon(
-                        Icons.AutoMirrored.Rounded.Launch, stringResource(R.string.repo_link_label),
+                        Icons.AutoMirrored.Rounded.Launch, stringResource(R.string.cd_open_project_page),
                         Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary
                     )
                 }
