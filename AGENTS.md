@@ -103,6 +103,7 @@
 ## 协作
 
 - 2026-09-11 起用户授权 AI 全权维护，用户只提需求与验收；汇报用状态表格。
+- **GitHub Issue 的回复与关闭须用户明确授权（2026-12-21 用户令）**：Issue #1 是在用户明令全权处理的前提下回复并关闭的；此后（含 #2）没有明确授权，不代用户回复、关闭或改标签。可以核实、可以记进待办，对外发言等用户点头。
 - 用户是 Android 发烧友但不写代码，审美细节敏感（字号/间距/对齐/ripple 裁剪都会抠）；署名体系（澪狼 / Mio Ookami / Ling the Wolp）细节见项目记忆 deserthouse-identity-naming。
 - 真机：PixelOS Android 17（PLK110，SukiSU root）；朋友机：一加 OOS / 小米 HyperOS（跨 ROM 测试矩阵）。真机只做白名单只读采集。
 - 迁移/备份必带：`.git` 全史 + keystore + `archive/` + `memory/` 工作日志。

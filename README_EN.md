@@ -143,7 +143,7 @@ OptIcon requests the `QUERY_ALL_PACKAGES` permission **solely to enumerate insta
 
 ## AI disclosure
 
-This project contains no human ingredients. AI produced most of the project’s code and documentation. The maintainer sets requirements and reviews the results. Upstream icon assets and rules retain their own credits and licenses.
+This project contains no human ingredients. AI produced the vast majority of the project’s code and documentation. The maintainer sets requirements and reviews the results. Upstream icon assets and rules retain their own credits and licenses.
 
 ## ⚖️ License
 
