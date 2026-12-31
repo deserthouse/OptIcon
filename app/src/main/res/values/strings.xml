@@ -335,7 +335,6 @@
     <string name="material_icon_map">Map</string>
     <string name="material_icon_navigation">Navigation arrow</string>
     <string name="material_icon_location_on">Location pin</string>
-    <string name="material_pick_action">Select this icon</string>
     <string name="cd_delete_source">Delete source</string>
     <string name="cd_open_link">Open source link</string>
     <!-- batch SYNC V3: source payload format (mandatory explicit choice on add) -->

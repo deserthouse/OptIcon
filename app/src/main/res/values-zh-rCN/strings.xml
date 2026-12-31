@@ -334,7 +334,6 @@
     <string name="material_icon_map">地图</string>
     <string name="material_icon_navigation">导航箭头</string>
     <string name="material_icon_location_on">定位</string>
-    <string name="material_pick_action">选用这个图标</string>
     <string name="cd_delete_source">删除订阅源</string>
     <string name="cd_open_link">打开订阅源链接</string>
     <!-- 批 SYNC V3：订阅源数据格式（添加时必选，不做推断） -->

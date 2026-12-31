@@ -2,11 +2,11 @@ package io.github.deserthouse.opticon.ui.screen
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.*
@@ -18,8 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import io.github.deserthouse.opticon.R
@@ -82,14 +81,14 @@ private fun MaterialIconCell(
     // 读屏念的是本地化的图标名（OI26-04，2027-01-01）；图标自己只带这一条说明，不再另念一遍
     val labelRes = materialIconLabelRes(name)
     val label = if (labelRes == 0) name else stringResource(labelRes)
-    val pickLabel = stringResource(R.string.material_pick_action)
     Box(
         Modifier.fillMaxWidth().padding(4.dp).clip(OptShapes.small)
             // 当前生效的图标描一圈主色边——原先选中与否在网格里看不出来
             .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, OptShapes.small) else Modifier)
-            .clickable(onClickLabel = pickLabel) { onPick(name, renderVectorBitmap(painter)) }
-            .padding(12.dp)
-            .semantics { this.selected = selected },
+            // 与 RadioSheet 同一种写法：选中态与点击动作同在一个无障碍节点上（clickable 后面另挂 semantics
+            // 会成为它的子节点，无障碍读那一层时读不到「已选中」——2027-01-01 设备上界面树里实测）
+            .selectable(selected = selected, role = Role.RadioButton) { onPick(name, renderVectorBitmap(painter)) }
+            .padding(12.dp),
         contentAlignment = Alignment.Center
     ) {
         Icon(
