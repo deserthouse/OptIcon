@@ -47,8 +47,12 @@ editor_recreate() {  # 后台回收后从同一张最近任务卡恢复，不能
   as input keyevent HOME
   sleep 3
   as am kill "$PKG" || return 1
+  # am kill 只结束「此刻可以结束」的进程，发出的那一刻不可以就什么都不做（2027-01-01 整跑 d27 第三次回收：回桌面 3 秒后
+  # 发出的那一次没起作用，事件日志里没有 am_kill 记录，19 秒后 force-stop 才退；同一流程单独复现三次都是一次就退）。
+  # 所以在等待窗口里每秒重发，而不是发一次干等——判定不变：进程要在窗口内退出、最近任务还在。
   for i in $(seq 1 12); do
     as pidof "$PKG" >/dev/null || break
+    as am kill "$PKG"
     sleep 1
   done
   now=$(as pidof "$PKG" | tr -d '\r')
