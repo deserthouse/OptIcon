@@ -81,8 +81,9 @@ class EditorSessionCore {
      */
     fun resolveSaveCompletion(savedRev: Long, ok: Boolean, requestLeaveAfter: Boolean): SaveOutcome {
         if (!ok) {
-            // R2-09 豁免注释：带 ok=false 参数的调用点不存在（全调用点 ok 恒 true），
-            // 此分支为契约防御——失败语义显式保留，勿删
+            // 保存失败时版本号也前进一格：在途的旧结算不能再被当成「最新」。
+            // 2027-01-01 起这里有真实调用点——EditorDrafts.finishSave 在保存失败时传 ok=false
+            // （EditorDraftsTest.failedSaveRetainsLatestRevisionAndCanBeRetried）；此前只有契约防御
             touch()
             return SaveOutcome.Failed
         }

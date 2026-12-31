@@ -313,12 +313,13 @@ private fun PackGrid(
     val grid = rememberLazyGridState()
     val focus = LocalFocusManager.current
     val selectedFocus = remember { FocusRequester() }
-    val results by key(state.packageName, state.appName, query) {
-        produceState<List<PackIcon>?>(null) {
-            if (query.isNotEmpty()) delay(180)
-            value = withContext(Dispatchers.Default) {
-                IconPackEngine.sortPackIcons(icons, state.packageName, state.appName, query)
-            }
+    // 搜索期间保留上一份结果：每敲一个字都重置成空，网格会闪成加载圈（批 R2-01 修过的问题）。
+    // 过期结果由 LaunchedEffect 随键取消挡住；换了包或目录重读（icons 变了）才回到加载态。
+    var results by remember(icons, state.packageName, state.appName) { mutableStateOf<List<PackIcon>?>(null) }
+    LaunchedEffect(icons, state.packageName, state.appName, query) {
+        if (query.isNotEmpty()) delay(180)
+        results = withContext(Dispatchers.Default) {
+            IconPackEngine.sortPackIcons(icons, state.packageName, state.appName, query)
         }
     }
     val visible = results

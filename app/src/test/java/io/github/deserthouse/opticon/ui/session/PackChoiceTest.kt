@@ -13,6 +13,16 @@ import org.junit.Test
 class PackChoiceTest {
     private val choice = PackChoice("pack.a", "hammer", 42L)
 
+    @Test
+    fun aLegacyPackOnlyConfigKeepsAutoMatchWhileAManualPickMustStillBeVerifiable() {
+        assertEquals(PackSaveCheck.AutoMatch, packSaveCheck(null, null))
+        assertEquals(PackSaveCheck.AutoMatch, packSaveCheck("  ", choice))
+        assertEquals(PackSaveCheck.Rejected, packSaveCheck("hammer", null))
+        val verify = packSaveCheck("hammer", choice)
+        assertTrue(verify is PackSaveCheck.Verify)
+        assertEquals(choice, (verify as PackSaveCheck.Verify).choice)
+    }
+
     @Test fun applyNeedsTheCurrentSuccessfulPreviewEvenForTheSameDrawableName() {
         assertTrue(choice.canApply(choice, rendered = true))
         assertFalse(choice.canApply(null, true))

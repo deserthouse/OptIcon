@@ -1,5 +1,6 @@
 package io.github.deserthouse.opticon.ui.session
 
+import io.github.deserthouse.opticon.R
 import io.github.deserthouse.opticon.data.AppIconConfig
 import io.github.deserthouse.opticon.engine.publish.PublishCoordinator
 import io.github.deserthouse.opticon.engine.publish.PublishCore
@@ -7,6 +8,13 @@ import io.github.deserthouse.opticon.engine.publish.PublishCore
 internal enum class SaveResult { SAVED, FAILED, RECOVERY_PENDING }
 
 internal data class PreparedIcon(val op: PublishCore.PendingOp, val detail: String)
+
+/** 保存被挡下时该说哪一句：图标包「分不开图案」排在通用守卫之前，其余是没有可用图标。 */
+internal fun saveBlockRes(rejectedPackPreview: Boolean, rejected: Boolean): Int = when {
+    rejectedPackPreview -> R.string.pack_glyph_unavailable
+    rejected -> R.string.save_blocked_guard
+    else -> R.string.save_blocked_no_icon
+}
 
 /**
  * 从读取旧配置到清账始终只取一次管线锁。由 IO 线程调用，锁内不切线程，

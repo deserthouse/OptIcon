@@ -26,10 +26,13 @@ import io.github.deserthouse.opticon.engine.PublishTransaction
 import io.github.deserthouse.opticon.ui.session.EditorDrafts
 import io.github.deserthouse.opticon.ui.session.EditorSessionCore
 import io.github.deserthouse.opticon.ui.session.EditorSessionCore.SaveOutcome
+import io.github.deserthouse.opticon.ui.session.PackSaveCheck
 import io.github.deserthouse.opticon.ui.session.PreparedIcon
 import io.github.deserthouse.opticon.ui.session.SaveResult
 import io.github.deserthouse.opticon.ui.session.iconConfig
 import io.github.deserthouse.opticon.ui.session.packChoice
+import io.github.deserthouse.opticon.ui.session.packSaveCheck
+import io.github.deserthouse.opticon.ui.session.saveBlockRes
 import io.github.deserthouse.opticon.ui.session.saveEditorConfig
 import io.github.deserthouse.opticon.ui.state.AlgoSource
 import io.github.deserthouse.opticon.ui.state.AppDetailState
@@ -649,26 +652,28 @@ class AppDetailViewModel(
                             val baked = if (s.strategy == IconStrategy.ASSET_IMPORT &&
                                 s.assetSubStrategy == AssetSubStrategy.ICON_PACK
                             ) {
-                                val choice = s.packChoice()
-                                choice?.verified(
-                                    currentRevision = { IconPackEngine.currentRevision(ctx, choice.pack) },
-                                    contains = {
-                                        IconPackEngine.listAllIcons(ctx, choice.pack)
-                                            ?.any { it.drawableName == choice.drawable } == true
-                                    },
-                                    read = { bakeCurrentState(ctx, s) }
-                                ) ?: run {
-                                    failure = R.string.pack_source_changed
-                                    return@prepare null
+                                when (val check = packSaveCheck(s.selectedPackIconDrawable, s.packChoice())) {
+                                    PackSaveCheck.AutoMatch -> bakeCurrentState(ctx, s)
+                                    PackSaveCheck.Rejected -> {
+                                        failure = R.string.pack_source_changed
+                                        return@prepare null
+                                    }
+                                    is PackSaveCheck.Verify -> check.choice.verified(
+                                        currentRevision = { IconPackEngine.currentRevision(ctx, check.choice.pack) },
+                                        contains = {
+                                            IconPackEngine.listAllIcons(ctx, check.choice.pack)
+                                                ?.any { it.drawableName == check.choice.drawable } == true
+                                        },
+                                        read = { bakeCurrentState(ctx, s) }
+                                    ) ?: run {
+                                        failure = R.string.pack_source_changed
+                                        return@prepare null
+                                    }
                                 }
                             } else bakeCurrentState(ctx, s)
                             val bitmap = baked.bitmap
                             if (bitmap == null) {
-                                failure = when {
-                                    baked.rejectedPackPreview != null -> R.string.pack_glyph_unavailable
-                                    baked.rejected -> R.string.save_blocked_guard
-                                    else -> R.string.save_blocked_no_icon
-                                }
+                                failure = saveBlockRes(baked.rejectedPackPreview != null, baked.rejected)
                                 null
                             } else {
                                 source = baked.source

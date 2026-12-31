@@ -1,5 +1,6 @@
 package io.github.deserthouse.opticon.ui.session
 
+import io.github.deserthouse.opticon.R
 import io.github.deserthouse.opticon.data.AppIconConfig
 import io.github.deserthouse.opticon.engine.publish.PublishCore
 import io.github.deserthouse.opticon.engine.publish.PublishLog
@@ -73,6 +74,13 @@ class EditorSaveTest {
                 }
             )
         }
+
+    @Test fun aBlockedSaveNamesTheUnseparablePackGlyphBeforeGenericGuards() {
+        assertEquals(R.string.pack_glyph_unavailable, saveBlockRes(rejectedPackPreview = true, rejected = true))
+        assertEquals(R.string.pack_glyph_unavailable, saveBlockRes(rejectedPackPreview = true, rejected = false))
+        assertEquals(R.string.save_blocked_guard, saveBlockRes(rejectedPackPreview = false, rejected = true))
+        assertEquals(R.string.save_blocked_no_icon, saveBlockRes(rejectedPackPreview = false, rejected = false))
+    }
 
     @Test fun disableReturnsWithoutReenteringMutexAndSubsequentEnableRuns() = runBlocking {
         png.writeBytes(oldBytes)
