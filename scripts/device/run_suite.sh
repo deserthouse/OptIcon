@@ -420,8 +420,20 @@ d8() {  # 视觉项的采集与几何断言（2.0 倍字体、贴底软键盘、
     grep -q 'text="PICP zipball"' "$OUT/_ui.xml" && { seen=1; break; }
   done
   [ "$k" = 1 ] || note "D8 滚到底用的滑动次数" "$k 次${seen:+（见到底）}"
+  # 一下滑过了头（惯性把第一项的标题顶出上沿）就小步找回：第一项出屏往回滚，回多了第三项出屏再往下一点。
+  # 三项的标题加描述合计约 840px，比键盘上方的可视区（约 950px）矮——放得下，只是位置要对（2027-01-02 批 4 整跑第 2 轮：
+  # 一下滑了约 800px，「ANIP bundle」出屏，断言挂在这里；检查原先只认那一下的结果）。步子 400px / 400ms，最多六个来回。
+  local back n
+  for back in 1 2 3 4 5 6; do
+    n=$(grep -o 'text="PICP zipball"\|text="Legacy JSON"\|text="ANIP bundle"' "$OUT/_ui.xml" | wc -l)
+    [ "$n" -eq 3 ] && break
+    if grep -q 'text="ANIP bundle"' "$OUT/_ui.xml"; then as input swipe 540 1200 540 800 400
+    else as input swipe 540 700 540 1100 400; fi
+    sleep 1.5; dump
+  done
+  [ "$back" = 1 ] || note "D8 滑过头之后找回用的滑动次数" "$back 次（最后数到 $n 项）"
   shot_dialog d8-02b-add-2x-scrolled || true
-  check "D8 2.0 倍字体滚动后三个格式选项仍都可见" test "$(grep -o 'text="PICP zipball"\|text="Legacy JSON"\|text="ANIP bundle"' "$OUT/_ui.xml" | wc -l)" -eq 3
+  check "D8 2.0 倍字体滚动后三个格式选项仍都可见" test "$n" -eq 3
   check "D8 2.0 倍字体下滚动后的行高都不低于 48dp" python "$DIR/radios.py" "$OUT/_ui.xml" "$DENSITY" _min_48
   check "D8 2.0 倍字体下选项之间的空隙明显大于一项内部的空隙" python "$DIR/radios.py" "$OUT/_ui.xml" "$DENSITY" _grouped
   check "D8 键盘弹出、内容滚动之后按钮仍在键盘上方" buttons_above_ime "${top:-0}"
