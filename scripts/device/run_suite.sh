@@ -1175,35 +1175,57 @@ PY
   SCENARIO_DONE=1
 }
 
-d20() {  # 图标包浏览（批 W4）：一个图标一格，按 component 的别名也搜得到。已知答案从包里的 appfilter.xml 数出来
-  local apk path icons mappings query drawable k st
+w_known() {  # 批 5：图标包目录的已知答案，从设备上装的包里用 aapt2 数出来（映射 ∪ 分类目录里解析得到资源的）。
+                # 结果写进 $OUT/w-known.env，每次调用都重新 source（别的场景可能改过同名变量）
+  local apk path rpath="" args=()
+  if [ ! -s "$OUT/w-known.env" ]; then
+    apk=$(as pm path "$W_PACK_PKG" | tr -d '\r' | sed 's/^package://' | head -1)
+    pull_root "$apk" "$OUT/w-pack.apk" || { note "已知答案：取不到图标包的安装包" "$W_PACK_PKG"; return 1; }
+    "$AAPT2" dump resources "$OUT/w-pack.apk" > "$OUT/w-resources.txt" 2>/dev/null
+    # 资源在包里的路径可能被混淆（Arcticons Black 里是 res/hAN.xml）：先按资源名查出文件路径
+    path=$(grep -A1 "xml/appfilter$" "$OUT/w-resources.txt" | grep -o "res/[^ ]*\.xml" | head -1)
+    [ -n "$path" ] && "$AAPT2" dump xmltree --file "$path" "$OUT/w-pack.apk" > "$OUT/w-appfilter.txt" 2>/dev/null
+    rpath=$(grep -A1 "xml/drawable$" "$OUT/w-resources.txt" | grep -o "res/[^ ]*\.xml" | head -1)
+    if [ -n "$rpath" ]; then "$AAPT2" dump xmltree --file "$rpath" "$OUT/w-pack.apk" > "$OUT/w-drawable.txt" 2>/dev/null; fi
+    rm -f "$OUT/w-pack.apk"   # 几十 MB 的安装包不留档
+    args=("$OUT/w-appfilter.txt" "$W_APP_PKG" "$W_APP")
+    [ -s "$OUT/w-drawable.txt" ] && args+=("$OUT/w-drawable.txt" "$OUT/w-resources.txt")
+    python "$DIR/packfilter.py" "${args[@]}" > "$OUT/w-known.env"   # 数不出来时变量是空的，后面的检查如实变红
+    printf "W_APPFILTER_PATH='%s'\n" "$path" >> "$OUT/w-known.env"
+    note "已知答案：包里的资源文件" "appfilter=${path:-（没找到）} drawable=${rpath:-（没有分类目录）}"
+  fi
+  . "$OUT/w-known.env"
+}
+d20() {  # 图标包浏览（批 W4；批 5 改）：一个图标一格，按 component 的别名也搜得到；目录是映射与分类目录的并集，
+         # 顶栏写明为哪个应用选图标、没有换来源的下拉，只装了一个包时默认就选它。已知答案从包里的 appfilter + xml/drawable + 资源表数出来
+  local st
   check "D20 前提：设备上装着图标包 ${W_PACK}" as pm path "$W_PACK_PKG"
   check "D20 前提：基线里没有配置 ${W_APP}（场景会删它的烘焙产物）" w_base_ok
-  apk=$(as pm path "$W_PACK_PKG" | tr -d '\r' | sed 's/^package://' | head -1)
-  pull_root "$apk" "$OUT/w-pack.apk" || { check "D20 取到图标包的安装包" false; return; }
-  # 资源在包里的路径可能被混淆（Arcticons Black 里是 res/hAN.xml）：先按资源名 xml/appfilter 查出文件路径
-  path=$("$AAPT2" dump resources "$OUT/w-pack.apk" 2>/dev/null | grep -A1 "xml/appfilter$" | grep -o "res/[^ ]*\.xml" | head -1)
-  note "D20 appfilter.xml 在包里的路径" "${path:-（没找到）}"
-  check "D20 按资源名 xml/appfilter 找到它在包里的路径" test -n "$path"
-  "$AAPT2" dump xmltree --file "$path" "$OUT/w-pack.apk" > "$OUT/w-appfilter.txt" 2>/dev/null
+  w_known || { check "D20 取已知答案（拉包、aapt2 数目录）" false; return; }
+  note "D20 已知答案（appfilter.xml ∪ xml/drawable）" "icons=$icons（只在分类目录里的 $dir_only，解析不到的 $dir_unresolved）mappings=$mappings categories=$categories；别名条目 query=$query → drawable=$drawable（k=$k）"
+  check "D20 按资源名 xml/appfilter 找到它在包里的路径" test -n "$W_APPFILTER_PATH"
   check "D20 读出包里的 appfilter.xml" test -s "$OUT/w-appfilter.txt"
-  icons=""; mappings=""; query=""; drawable=""; k=0   # set -u：数不出来时后面引用的是空值，不是未定义的变量
-  eval "$(python "$DIR/packfilter.py" "$OUT/w-appfilter.txt" "$W_APP_PKG" "$W_APP")"
-  note "D20 已知答案（appfilter.xml）" "icons=$icons mappings=$mappings；别名条目 query=$query → drawable=$drawable（k=$k）"
-  rm -f "$OUT/w-pack.apk"   # 几十 MB 的安装包不留档
   open_detail "$W_APP" || { check "D20 打开 ${W_APP} 的详情页" false; return; }
   detail_switch on
   tap_node "Current source" || { check "D20 详情页上有「Current source」" false; leave_discard; w_cleanup; return; }
   sleep 2
   scroll_to_node "Icon pack" && tap_node "Icon pack" || { check "D20 来源列表里有「Icon pack」" false; save_logs d20-failed; w_cleanup; return; }
-  wait_node "Choose asset" 0 15 >/dev/null || { check "D20 进入素材选择器" false; w_cleanup; return; }
-  tap_node "Select an icon pack" || { check "D20 选择器里有图标包的下拉框" false; shot d20-00-no-dropdown; w_cleanup; return; }
-  sleep 2
-  tap_node "$W_PACK" || { check "D20 下拉列表里有 ${W_PACK}" false; shot d20-00-dropdown; w_cleanup; return; }
+  # 批 5：图标包页的顶栏写明为哪个应用选图标，没有换来源的下拉；只装了一个图标包时默认就选它
+  wait_node "Pick an icon for $W_APP" 0 20 >/dev/null || { check "D20 顶栏写明「Pick an icon for ${W_APP}」" false; shot d20-00-no-title; save_logs d20-failed; w_cleanup; return; }
+  check "D20 顶栏写明「Pick an icon for ${W_APP}」" true
+  check "D20 图标包页没有换来源的下拉标题" no_node "Choose asset"
+  check "D20 只装了一个图标包时默认选它（当前包那一行写着包名）" node_xy "$W_PACK"
   st=$(wait_text '[0-9]+ icons . [0-9]+ mappings' 90) || { check "D20 计数行出现" false; save_logs d20-failed; w_cleanup; return; }
   note "D20 计数行" "$st"
   check_eq "D20 图标数 / 映射数 = 已知答案" "$(printf '%s' "$st" | sed 's/^\([0-9]*\) icons . \([0-9]*\) mappings$/\1\/\2/')" "$icons/$mappings"
+  dump
+  check_eq "D20 没有已选图标时不可应用" "$(python "$DIR/uinode.py" enabled "$OUT/_ui.xml" Apply)" false
   shot d20-01-grid
+  # 空查询的分段（批 5）：这个应用不在包里，没有「此应用」一段；名字里带本应用提示词的排在最前（「名称相近」）
+  if [ "$similar_n" -gt 0 ]; then
+    check "D20 第一段是「名称相近」，标题带数量" node_xy "Similar names · $similar_n"
+    check "D20 段标题独占一行、只占一行" python "$DIR/uinode.py" headerrow "$OUT/_ui.xml" "Similar names · $similar_n"
+  fi
   if [ -z "$query" ]; then
     check "D20 按 component 搜（没从 appfilter 里挑出只命中一个图标的查询词，没法判断）" false
     w_cleanup; return
@@ -1759,7 +1781,7 @@ want() {  # 场景是否要跑
 CLEANED=0
 if ! setup; then log "准备阶段失败，终止"; trap on_exit EXIT; restore; exit 1; fi
 trap on_exit EXIT
-for s in d1 d2 d3 d4 d5 d6 d6b d7 d8 d9 d10 d10b d11 d12 d13 d14 d15 d16 d17 d18 d19 d20 d21 d22 d23 d24 d25 d26 d27 d28 d29 d30; do
+for s in d1 d2 d3 d4 d5 d6 d6b d7 d8 d9 d10 d10b d11 d12 d13 d14 d15 d16 d17 d18 d19 d20 d21 d22 d23 d24 d25 d26 d27 d28 d29 d30 d31; do
   want "$s" || continue
   if [ "$DEVICE_DEAD" = "1" ]; then log "设备已经不接收点击，$s 不跑了"; continue; fi
   h=$(host_load); r="${h#*,}"

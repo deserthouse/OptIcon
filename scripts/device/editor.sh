@@ -6,9 +6,8 @@ editor_select_icon() {
   tap_node "Current source" || return 1
   sleep 2
   scroll_to_node "Icon pack" && tap_node "Icon pack" || return 1
-  wait_node "Choose asset" 0 15 >/dev/null && tap_node "Select an icon pack" || return 1
-  sleep 2
-  tap_node "$W_PACK" && wait_text '[0-9]+ icons . [0-9]+ mappings' 90 >/dev/null || return 1
+  # 批 5：图标包页顶栏写明为哪个应用选图标；只装了一个图标包时默认就选它，进来直接等计数行
+  wait_text '[0-9]+ icons . [0-9]+ mappings' 90 >/dev/null || return 1
   tap_node "Search icons or app name" || return 1
   sleep 1
   as input text "$EDITOR_ICON"
@@ -21,7 +20,8 @@ editor_select_icon() {
 
 editor_pick_icon() {
   editor_select_icon || return 1
-  tap_node "Apply" && wait_node "$W_PACK_PKG" 0 20 >/dev/null && node_xy "$EDITOR_ICON" >/dev/null
+  # 批 5：详情页的当前素材整行是一个读屏节点（「Current asset: <名字>」），图标名不再是单独的文字节点
+  tap_node "Apply" && wait_node "$W_PACK_PKG" 0 20 >/dev/null && node_xy "Current asset: $EDITOR_ICON" >/dev/null
 }
 
 editor_saved() {  # 配置与文件两侧都要达到预期。不能把未加载、命令失败或空偏好当成关闭。
@@ -91,7 +91,7 @@ editor_disable() {
   open_detail "$W_APP" && editor_pick_icon || return 1
   for route in top leave; do
     detail_switch on
-    wait_node "$EDITOR_ICON" 0 15 >/dev/null && tap_node "Save" || return 1
+    wait_node "Current asset: $EDITOR_ICON" 0 15 >/dev/null && tap_node "Save" || return 1
     check "D26 $route 启用保存已提交，共享文件和私有图、元数据都在" editor_saved true || return 1
     check_eq "D26 $route 提交的图标是所选图标" "$(prefs_cat | prefs_get "pack_drawable_$W_APP_PKG")" "$EDITOR_ICON" || return 1
     shot "d26-$route-on"
@@ -139,7 +139,7 @@ editor_draft() {
   check_eq "D27 未保存的图标尚未写进偏好" "$(prefs_cat | prefs_get "pack_drawable_$W_APP_PKG")" "" || return 1
   editor_recreate d27-pack || return 1
   check "D27 最后一次操作是选图，恢复图标包" node_xy "$W_PACK_PKG" || return 1
-  check "D27 同时恢复具体图标" node_xy "$EDITOR_ICON" || return 1
+  check "D27 同时恢复具体图标" node_xy "Current asset: $EDITOR_ICON" || return 1
   for word in AB '|' 'A|B'; do
     case "$word" in AB) name=plain;; '|') name=bar;; *) name=pipe;; esac
     editor_text "$word" || return 1
