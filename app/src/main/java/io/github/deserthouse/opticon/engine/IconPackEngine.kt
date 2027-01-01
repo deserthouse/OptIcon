@@ -22,7 +22,7 @@ import org.xmlpull.v1.XmlPullParser
 object IconPackEngine {
 
     private const val TAG = "OptIcon/IconPack"
-    private const val PERF_TAG = "OptIcon/PackPerf"
+    internal const val PERF_TAG = "OptIcon/PackPerf"
 
     data class IconPackInfo(
         val packageName: String,
@@ -192,62 +192,6 @@ object IconPackEngine {
         return sb.toString().trim()
     }
 
-    /**
-     * Launcher-style picker ordering (cf. Nova/Lawnchair): icons the pack already
-     * maps to this app's component float to the top, then entries whose drawable
-     * name hints at the app (label or package segment), then everything else
-     * alphabetically. With a [query], entries are first tiered: exact match >
-     * prefix > substring > subsequence fuzzy (min 3 chars). The query is matched
-     * against the drawable name and every component that references it (批 W4：
-     * an alias component finds the shared icon). A query naming the
-     * app itself (label or package) is treated as "icons for this app": instead
-     * of discarding everything, its hint-matched icons survive the filter.
-     * 带命中原因的分组搜索见 [PackSearch]（批 5）。
-     */
-    internal fun sortPackIcons(
-        icons: List<PackIcon>,
-        targetPkg: String,
-        appLabel: String,
-        query: String
-    ): List<PackIcon> {
-        val q = query.trim().lowercase()
-        val pkgSeg = targetPkg.substringAfterLast('.').lowercase()
-        val label = appLabel.lowercase().replace(" ", "")
-        // A missing hint must never become contains("") and match the whole pack.
-        val hints = listOf(pkgSeg, label).filter { it.length >= 3 }
-        fun matchesHint(name: String) = hints.any { name.contains(it) }
-        // "wechat"/"com.tencent.wechat" queries should surface the app's icons
-        val targetsApp = q.length >= 3 && (
-            label.contains(q) || targetPkg.lowercase().contains(q) || matchesHint(q)
-        )
-        fun subseq(s: String): Boolean {
-            var i = 0
-            for (ch in s) if (i < q.length && ch == q[i]) i++
-            return i == q.length
-        }
-        val filtered = if (q.isEmpty()) icons.map { it to 0 } else icons.mapNotNull { e ->
-            val d = e.drawableName.lowercase()
-            val comps = e.components.map { it.componentRaw.lowercase() }
-            val tier = when {
-                d == q || comps.any { it == q } -> 0
-                d.startsWith(q) || comps.any { it.startsWith(q) } -> 1
-                d.contains(q) || comps.any { it.contains(q) } -> 2
-                targetsApp && matchesHint(d) -> 2
-                q.length >= 3 && subseq(d) -> 3
-                else -> return@mapNotNull null
-            }
-            e to tier
-        }
-        return filtered.sortedWith(
-            compareBy(
-                { it.second },
-                { if (it.first.components.any { c -> c.componentPackage == targetPkg }) 0 else 1 },
-                { if (matchesHint(it.first.drawableName.lowercase())) 0 else 1 },
-                { it.first.drawableName.lowercase() }
-            )
-        ).map { it.first }
-    }
-
     private val themes = listOf("com.novalauncher.THEME", "org.adw.launcher.THEMES")
 
     private fun themeActivities(context: Context, pkg: String? = null) = themes.asSequence().flatMap {
@@ -328,6 +272,32 @@ object IconPackEngine {
      * 引用它的 component 全部保留），供 UI 呈现手动选择 / 保存前核对。读不出来返回 null。
      */
     fun listAllIcons(context: Context, iconPackPkg: String): List<PackIcon>? = loadCatalogue(context, iconPackPkg)?.icons
+
+    /** 选包面板与默认选包要的那一点信息：直接给本应用的图标（appfilter 里 component 的包名等于本应用）、头几枚图标当小样。 */
+    data class PackOverview(val match: String?, val samples: List<String>)
+
+    /** 只读 appfilter，比整份目录轻。读不出来（包没了、XML 坏了）返回 null。 */
+    fun overview(context: Context, iconPackPkg: String, targetPkg: String): PackOverview? = try {
+        val packRes = context.packageManager.getResourcesForApplication(iconPackPkg)
+        val xmlId = packRes.getIdentifier("appfilter", "xml", iconPackPkg)
+        if (xmlId == 0) PackOverview(null, emptyList())
+        else packRes.getXml(xmlId).use { xml -> overviewOf(readAppFilter(PullParserCursor(xml)), targetPkg) }
+    } catch (e: Exception) {
+        TraceLogger.w(TAG, "overview failed: ${e.message}")
+        null
+    }
+
+    internal fun overviewOf(entries: List<PackIconEntry>, targetPkg: String): PackOverview {
+        val match = entries.firstOrNull { it.componentPackage == targetPkg }?.drawableName
+        val names = ArrayList<String>()
+        for (e in entries) {
+            if (e.drawableName !in names) {
+                names.add(e.drawableName)
+                if (names.size == 3) break
+            }
+        }
+        return PackOverview(match, names)
+    }
 
     /**
      * 从图标包中按指定 drawable 名渲染到位图（用于浏览预览），

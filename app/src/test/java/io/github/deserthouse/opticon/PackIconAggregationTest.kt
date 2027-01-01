@@ -1,15 +1,17 @@
 package io.github.deserthouse.opticon
 
+import io.github.deserthouse.opticon.engine.IconPackEngine.PackCatalogue
 import io.github.deserthouse.opticon.engine.IconPackEngine.PackIconEntry
 import io.github.deserthouse.opticon.engine.IconPackEngine.aggregatePackIcons
-import io.github.deserthouse.opticon.engine.IconPackEngine.sortPackIcons
+import io.github.deserthouse.opticon.engine.PackSearch
+import io.github.deserthouse.opticon.engine.PackSearch.SectionKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * 图标包浏览按图标聚合（批 W4）：一个 drawable 一格、component 全保留、重复行去重；
- * 搜索按 drawable 名或任一 component（包名、组件类名）都能命中这一格。
+ * 搜索按 drawable 名或任一 component（包名、组件类名）都能命中这一格（批 5 起搜索在 PackSearch 里）。
  */
 class PackIconAggregationTest {
 
@@ -56,12 +58,13 @@ class PackIconAggregationTest {
             item("com.tencent.mm.lite", drawable = "wechat"),
             item("com.other", drawable = "unrelated")
         ))
-        assertEquals(listOf("wechat"), sortPackIcons(icons, "com.android.shell", "Shell", "com.tencent.mm.lite").map { it.drawableName })
+        fun names(q: String) = PackSearch.search(icons, "com.android.shell", "Shell", q).map { it.icon.drawableName }
+        assertEquals(listOf("wechat"), names("com.tencent.mm.lite"))
         // 按组件类名同样命中（子串）
-        assertEquals(listOf("wechat"), sortPackIcons(icons, "com.android.shell", "Shell", "mm").map { it.drawableName })
-        // 精确匹配 drawable 名的层级与精确匹配 component 相同，之间按字母序
-        assertEquals(listOf("unrelated"), sortPackIcons(icons, "com.android.shell", "Shell", "unrelated").map { it.drawableName })
-        assertTrue(sortPackIcons(icons, "com.android.shell", "Shell", "nothing").isEmpty())
+        assertEquals(listOf("wechat"), names("mm"))
+        // 精确匹配 drawable 名
+        assertEquals(listOf("unrelated"), names("unrelated"))
+        assertTrue(names("nothing").isEmpty())
     }
 
     @Test
@@ -70,7 +73,10 @@ class PackIconAggregationTest {
             item("com.x", drawable = "aaa"),
             item("com.google.android.deskclock", "Alias", drawable = "zzz")
         ))
-        assertEquals(listOf("zzz", "aaa"), sortPackIcons(icons, "com.google.android.deskclock", "Clock", "").map { it.drawableName })
+        // 空查询：包直接给这个应用配的图标单独成段、排在最前
+        val sections = PackSearch.browse(PackCatalogue(icons, emptyList(), 0), "com.google.android.deskclock", "Clock")
+        assertEquals(SectionKind.THIS_APP, sections.first().kind)
+        assertEquals(listOf("zzz"), sections.first().icons.map { it.drawableName })
     }
 
     @Test

@@ -101,4 +101,84 @@ internal object PackSearch {
         sections.add(BrowseSection(SectionKind.ALL, null, catalogue.icons.sortedBy { it.drawableName.lowercase() }))
         return sections
     }
+
+    /** 网格里的一行（批 5）。标题行独占一整行；图标行占一格；折叠行独占一整行、点了才展开它代表的那组。纯数据，界面原样铺成网格。 */
+    sealed interface GridRow {
+        /** 分段 + 资源名：同一枚图标可以出现在多段，键必须带上分段（网格的键重复会崩） */
+        val key: String
+
+        data class Heading(override val key: String, val label: SectionLabel, val category: String? = null, val count: Int) : GridRow
+        data class Icon(override val key: String, val icon: PackIcon) : GridRow
+        data class Folded(override val key: String, val count: Int) : GridRow
+    }
+
+    /** 段标题的几种。CATEGORY 的标题用图标包自己的分类名（[GridRow.Heading.category]），其余由界面按语言取名。 */
+    enum class SectionLabel { EXACT, NAME, APP, COMPONENT, LOOSE, THIS_APP, SIMILAR_NAME, CATEGORY, ALL }
+
+    /** 空查询的行：每段一个标题，后跟它的图标（段内顺序见 [browse]）。键里的分段用序号——分类标题可能重复，不能拿它当键。 */
+    fun browseRows(sections: List<BrowseSection>): List<GridRow> {
+        val rows = mutableListOf<GridRow>()
+        for ((i, s) in sections.withIndex()) {
+            val label = when (s.kind) {
+                SectionKind.THIS_APP -> SectionLabel.THIS_APP
+                SectionKind.SIMILAR_NAME -> SectionLabel.SIMILAR_NAME
+                SectionKind.CATEGORY -> SectionLabel.CATEGORY
+                SectionKind.ALL -> SectionLabel.ALL
+            }
+            val id = "${s.kind}:#$i:"
+            rows.add(GridRow.Heading(id + "heading", label, s.category, s.icons.size))
+            for (icon in s.icons) rows.add(GridRow.Icon(id + icon.drawableName, icon))
+        }
+        return rows
+    }
+
+    /**
+     * 查询的行：按命中原因分段，顺序见 [HitKind]。「组件匹配」默认折叠成一行，除非查询词是带点的标识符
+     * （[looksLikeIdentifier]）、用户已经展开过（[unfoldComponents]），或它是唯一有结果的一组——没别的可看时不折。
+     */
+    fun searchRows(hits: List<PackHit>, query: String, unfoldComponents: Boolean): List<GridRow> {
+        val fold = !unfoldComponents && !looksLikeIdentifier(query) && hits.any { it.kind != HitKind.COMPONENT }
+        val sizes = HashMap<HitKind, Int>()
+        hits.forEach { sizes[it.kind] = (sizes[it.kind] ?: 0) + 1 }
+        val rows = mutableListOf<GridRow>()
+        var kind: HitKind? = null
+        for (hit in hits) {
+            val k = hit.kind
+            if (k != kind) {
+                kind = k
+                rows.add(GridRow.Heading("$k:heading", k.label(), null, sizes[k] ?: 0))
+                if (k == HitKind.COMPONENT && fold) rows.add(GridRow.Folded("$k:folded", sizes[k] ?: 0))
+            }
+            if (k == HitKind.COMPONENT && fold) continue
+            rows.add(GridRow.Icon("$k:${hit.icon.drawableName}", hit.icon))
+        }
+        return rows
+    }
+
+    private fun HitKind.label(): SectionLabel = when (this) {
+        HitKind.EXACT -> SectionLabel.EXACT
+        HitKind.NAME -> SectionLabel.NAME
+        HitKind.APP -> SectionLabel.APP
+        HitKind.COMPONENT -> SectionLabel.COMPONENT
+        HitKind.LOOSE -> SectionLabel.LOOSE
+    }
+
+    /** 这个名字的图标行在 rows 里的序号（第一次出现的那一行；折叠着的组里不算）；没有返回 -1。 */
+    fun indexOf(rows: List<GridRow>, drawable: String?): Int {
+        if (drawable == null) return -1
+        return rows.indexOfFirst { it is GridRow.Icon && it.icon.drawableName == drawable }
+    }
+
+    /**
+     * 没有已保存的包时默认选哪个：只装了一个就用它；只有一个包直接给本应用配了图标、而且它还装着，就用它；
+     * 其余不替用户选（先出选包面板）。已保存的包（哪怕现在不可用）由调用方直接沿用，不经过这里。
+     */
+    fun defaultPack(packs: List<String>, directMatches: Set<String>): String? {
+        val matches = directMatches.filter { it in packs }
+        return when {
+            packs.size == 1 -> packs[0]
+            matches.size == 1 -> matches.first()
+            else -> null
+        }
+    }
 }

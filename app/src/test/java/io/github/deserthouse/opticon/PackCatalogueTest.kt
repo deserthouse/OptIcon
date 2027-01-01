@@ -2,7 +2,9 @@ package io.github.deserthouse.opticon
 
 import io.github.deserthouse.opticon.engine.IconPackEngine.PackIconEntry
 import io.github.deserthouse.opticon.engine.IconPackEngine.PackIcon
+import io.github.deserthouse.opticon.engine.IconPackEngine.PackOverview
 import io.github.deserthouse.opticon.engine.IconPackEngine.buildCatalogue
+import io.github.deserthouse.opticon.engine.IconPackEngine.overviewOf
 import io.github.deserthouse.opticon.engine.IconPackEngine.readAppFilter
 import io.github.deserthouse.opticon.engine.IconPackEngine.readCategoryXml
 import org.junit.Assert.assertEquals
@@ -178,5 +180,30 @@ class PackCatalogueTest {
         val c = buildCatalogue(emptyList(), cats) { true }
         assertEquals(listOf("C"), c.icons.single().categories)
         assertEquals(listOf("m"), c.categories.single().iconNames)
+    }
+
+    @Test
+    fun `a mapped icon listed in a category stays even when its resource cannot be resolved, and is not counted`() {
+        val entries = listOf(PackIconEntry("ComponentInfo{com.a/.A}", "com.a", "ghost"))
+        val cats = listOf(io.github.deserthouse.opticon.engine.IconPackEngine.PackCategory("C", listOf("ghost", "real")))
+        val c = buildCatalogue(entries, cats) { it == "real" }
+        assertEquals(listOf("ghost", "real"), icons(c.icons))
+        assertEquals(0, c.unresolved)
+        assertEquals(listOf("ghost", "real"), c.categories.single().iconNames)
+        assertEquals(listOf("C"), c.icons.first { it.drawableName == "ghost" }.categories)
+    }
+
+    @Test
+    fun `overview - the pack's own icon for this app first, then the first distinct names, three at most`() {
+        val e = listOf(
+            PackIconEntry("ComponentInfo{com.a/.A}", "com.a", "one"),
+            PackIconEntry("ComponentInfo{com.b/.B}", "com.b", "one"),
+            PackIconEntry("ComponentInfo{com.c/.Main}", "com.c", "two"),
+            PackIconEntry("ComponentInfo{com.c/.Other}", "com.c", "three"),
+            PackIconEntry("ComponentInfo{com.d/.D}", "com.d", "four")
+        )
+        assertEquals(PackOverview("two", listOf("one", "two", "three")), overviewOf(e, "com.c"))
+        assertEquals(PackOverview(null, listOf("one", "two", "three")), overviewOf(e, "com.z"))
+        assertEquals(PackOverview(null, emptyList()), overviewOf(emptyList(), "com.c"))
     }
 }
