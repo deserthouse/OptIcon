@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -72,6 +73,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import io.github.deserthouse.opticon.ui.state.AssetSubStrategy
 import io.github.deserthouse.opticon.ui.state.AlgoSource
@@ -227,7 +230,9 @@ fun AppDetailScreen(
                 showAssetPicker = false
                 pendingPickerSub = null
             },
-            onOpenSettings = openSettings
+            onOpenSettings = openSettings,
+            // 批 5：图标包页一个包都没有时的「返回换来源」——回详情页并直接打开来源列表
+            onChangeSource = { showAssetPicker = false; pendingPickerSub = null; showSourceSheet = true }
         )
         return
     }
@@ -339,7 +344,10 @@ fun AppDetailScreen(
                 Column {
                     when (state.strategy) {
                         IconStrategy.FANKES -> FankesAdjustments(state, onRequest = { openLink(ADAPTATION_REQUEST_URL) })
-                        IconStrategy.ASSET_IMPORT -> AssetImportAdjustments(state, viewModel, tuningVisible)
+                        IconStrategy.ASSET_IMPORT -> AssetImportAdjustments(
+                            state, viewModel, tuningVisible,
+                            onChangeIcon = { pendingPickerSub = AssetSubStrategy.ICON_PACK; showAssetPicker = true }
+                        )
                         IconStrategy.ALGORITHM -> AlgorithmAdjustments(viewModel, tuningVisible)
                     }
                 }
@@ -512,7 +520,9 @@ private fun FankesAdjustments(state: AppDetailState, onRequest: () -> Unit) {
 private fun AssetImportAdjustments(
     state: AppDetailState,
     viewModel: AppDetailViewModel,
-    tuningVisible: Boolean
+    tuningVisible: Boolean,
+    // 批 5：来源是图标包且已选了图标时，当前素材这一整行可点——打开选择器并定位到已保存的图
+    onChangeIcon: () -> Unit = {}
 ) {
     val context = LocalContext.current
     // Current asset thumbnail (per sub-strategy)
@@ -542,7 +552,23 @@ private fun AssetImportAdjustments(
     }
     Card(shape = OptShapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
         Column(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            // 批 5：整行可点、波纹扫过整行（clickable 先行、padding 内置，卡片裁圆角）；「换来源」仍在来源行。
+            // 读屏：clickable 会把里面的文字并成一个节点；说明「当前素材：<名字>」放在它外面一层合并的 semantics 里
+            // （写在 clickable 后面会变成它的子节点，读屏读不到——同 MaterialIconCell 的教训）
+            val canChange = state.assetSubStrategy == io.github.deserthouse.opticon.ui.state.AssetSubStrategy.ICON_PACK &&
+                state.selectedIconPack != null && state.selectedPackIconDrawable != null
+            val changeLabel = stringResource(R.string.current_asset_change)
+            val rowDesc = stringResource(R.string.current_asset_desc, selectionLabel)
+            Row(
+                Modifier.fillMaxWidth()
+                    .then(
+                        if (canChange) Modifier.semantics(mergeDescendants = true) { contentDescription = rowDesc }
+                            .clickable(onClickLabel = changeLabel, onClick = onChangeIcon)
+                        else Modifier
+                    )
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 // Neutral thumbnail slot (surfaceVariant) — no decorative fallback
                 Box(
                     Modifier.size(48.dp).clip(OptShapes.small).background(MaterialTheme.colorScheme.surfaceVariant),
@@ -555,6 +581,11 @@ private fun AssetImportAdjustments(
                     Text(stringResource(R.string.current_asset), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(selectionLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
+                // 看起来能点：行尾一枚箭头（波纹只在按下的瞬间看得见）
+                if (canChange) Icon(
+                    Icons.AutoMirrored.Rounded.KeyboardArrowRight, null,
+                    Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             // Scale slider (when tuning enabled) — independent action zone,
             // visually divided from the picker row, own 16dp inset
