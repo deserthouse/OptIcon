@@ -1687,9 +1687,10 @@ on_exit() { [ "${CLEANED:-0}" = "1" ] || restore; }
 finish() { restore; [ "$(fails)" -eq 0 ] && [ "$RESTORE_FAILED" = "0" ]; }
 
 report() {
-  # 崩溃总闸：任何场景里被测应用或系统界面崩过，整份报告都不算通过
-  check "全程被测应用没有崩溃" not crash_of "$PKG"
-  check "全程系统界面没有崩溃" not crash_of com.android.systemui
+  # 崩溃总闸：任何场景里被测应用或系统界面崩过，整份报告都不算通过——Java 崩溃和原生崩溃都算，按包归属、分类
+  # （进程刚起时 ART 插件线程的系统级崩溃记备注、不判红；见 lib.sh 的「崩溃的分类」）
+  crash_gate "被测应用" "$PKG" app
+  crash_gate "系统界面" com.android.systemui systemui
   # ANR 总闸：运行期间被测应用被系统判过「没有响应」的，把 traces 拉下来分类——栈里有应用代码的（或分不了类的）
   # 才判红；只在模拟器的渲染层里卡住的记成环境卡顿，写进备注（见 lib.sh 的「ANR 的分类」）
   anr_pull_traces
