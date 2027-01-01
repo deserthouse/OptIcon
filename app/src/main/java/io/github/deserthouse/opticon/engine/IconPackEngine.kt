@@ -6,8 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import io.github.deserthouse.opticon.util.TraceLogger
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import org.xmlpull.v1.XmlPullParser
 
 /**
  * IconPackEngine — 第三方分层图标包提取 (方案2)
@@ -16,10 +15,14 @@ import java.io.InputStreamReader
  * 目标应用，提取 AdaptiveIconDrawable 的 foreground 前景层，Tint 纯白后缩放。
  *
  * 图标包识别：通过 intent-filter com.novalauncher.THEME 与 org.adw.launcher.THEMES
+ *
+ * 目录（批 5，2027-01-02）：手动浏览取两份的并集——appfilter 的映射（保留全部 component 别名）
+ * 与分类目录（xml/drawable，缺编译资源时兼容 assets/drawable.xml）。自动选图仍只按显式映射。
  */
 object IconPackEngine {
 
     private const val TAG = "OptIcon/IconPack"
+    private const val PERF_TAG = "OptIcon/PackPerf"
 
     data class IconPackInfo(
         val packageName: String,
@@ -40,12 +43,29 @@ object IconPackEngine {
     )
 
     /**
-     * 图标包里的一个图标：drawable 名 + 引用它的全部 component（批 W4）。
+     * 图标包里的一个图标：drawable 名 + 引用它的全部 component（批 W4）+ 所在的分类标题（批 5）。
      * 浏览网格一格一个图标；选择结果不变（仍是包名 + drawable 名）。
      */
     data class PackIcon(
         val drawableName: String,
-        val components: List<PackIconEntry>
+        val components: List<PackIconEntry>,
+        val categories: List<String> = emptyList()
+    ) {
+        /** appfilter 里有映射——自动选图（findMatchingDrawable）只会选到这类 */
+        val mapped: Boolean get() = components.isNotEmpty()
+    }
+
+    /** 分类目录（图标包的 xml/drawable）里的一类：`<category title>` 下按出现顺序的资源名（已去重）。 */
+    data class PackCategory(val title: String, val iconNames: List<String>)
+
+    /**
+     * 一个图标包的目录：appfilter 的映射与分类目录的并集。icons 按资源名聚合，顺序 = 首次出现（映射先、目录后）；
+     * categories 只留至少解析得到一枚图标的分类，顺序照包；unresolved 是分类目录里解析不到资源的名字数（诊断用，不进列表）。
+     */
+    data class PackCatalogue(
+        val icons: List<PackIcon>,
+        val categories: List<PackCategory>,
+        val unresolved: Int
     )
 
     /**
@@ -63,6 +83,116 @@ object IconPackEngine {
     }
 
     /**
+     * 映射与分类目录取并集（批 5）：映射里的图标全部保留（哪怕资源解析不到——预览时才报「读不出来」，
+     * 这是原来的行为）；目录里的名字要解析得到资源才算一枚图标，解析不到的计入 unresolved。
+     * 一个图标可以在多个分类里；分类里一枚都解析不到就不进 categories。
+     */
+    internal fun buildCatalogue(
+        entries: List<PackIconEntry>,
+        categoryXml: List<PackCategory>,
+        resolves: (String) -> Boolean
+    ): PackCatalogue {
+        val byDrawable = LinkedHashMap<String, PackIcon>()
+        for (icon in aggregatePackIcons(entries)) byDrawable[icon.drawableName] = icon
+        var unresolved = 0
+        val resolved = HashMap<String, Boolean>()
+        fun ok(name: String): Boolean = resolved.getOrPut(name) { resolves(name) }
+        val categories = mutableListOf<PackCategory>()
+        for (cat in categoryXml) {
+            val names = mutableListOf<String>()
+            for (name in cat.iconNames) {
+                val existing = byDrawable[name]
+                if (existing == null && !ok(name)) { unresolved++; continue }
+                val current = existing ?: PackIcon(name, emptyList())
+                if (cat.title !in current.categories) {
+                    byDrawable[name] = current.copy(categories = current.categories + cat.title)
+                }
+                if (name !in names) names.add(name)
+            }
+            if (names.isNotEmpty()) categories.add(PackCategory(cat.title, names))
+        }
+        return PackCatalogue(byDrawable.values.toList(), categories, unresolved)
+    }
+
+    /** 解析 XML 用的最小游标：只用到 XmlPullParser 的这几个成员，测试里换成内存里的假游标。 */
+    internal interface XmlCursor {
+        /** 走到下一个事件，返回事件类型（XmlPullParser 的常量） */
+        fun next(): Int
+        /** 当前标签名（START_TAG / END_TAG 时） */
+        val name: String?
+        /** 当前开始标签的属性值，没有就 null */
+        fun attr(name: String): String?
+        /** 当前文本（TEXT 事件时），别的事件为 null */
+        val text: String?
+    }
+
+    private class PullParserCursor(private val p: XmlPullParser) : XmlCursor {
+        override fun next(): Int = p.next()
+        override val name: String? get() = p.name
+        override fun attr(name: String): String? = p.getAttributeValue(null, name)
+        override val text: String? get() = p.text
+    }
+
+    /** appfilter.xml → 映射条目：`<item component="ComponentInfo{…}" drawable="…"/>`；没有 drawable 属性的条目跳过。 */
+    internal fun readAppFilter(c: XmlCursor): List<PackIconEntry> {
+        val result = mutableListOf<PackIconEntry>()
+        var event = c.next()
+        while (event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG && c.name == "item") {
+                val comp = c.attr("component")
+                val drawable = c.attr("drawable")
+                if (drawable != null) {
+                    val pkg = if (comp != null) extractComponentPackage(comp) else null
+                    result.add(PackIconEntry(componentRaw = comp ?: "", componentPackage = pkg, drawableName = drawable))
+                }
+            }
+            event = c.next()
+        }
+        return result
+    }
+
+    /**
+     * 分类目录（xml/drawable，或 assets/drawable.xml）→ 分类列表：`<category title="…">` 里的 `<item>资源名</item>`。
+     * 一类里重复的名字只留第一个；没有标题的分类用空串（界面按「未分类」显示）；没有 `<item>` 的分类丢弃。
+     */
+    internal fun readCategoryXml(c: XmlCursor): List<PackCategory> {
+        val result = mutableListOf<PackCategory>()
+        var title: String? = null
+        var names: MutableList<String>? = null
+        var event = c.next()
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when {
+                event == XmlPullParser.START_TAG && c.name == "category" -> {
+                    title = c.attr("title")?.trim().orEmpty()
+                    names = mutableListOf()
+                }
+                event == XmlPullParser.START_TAG && c.name == "item" && names != null -> {
+                    // 资源名写在文本里（Lawnchair 等的约定）；个别包写成 drawable 属性
+                    val text = c.attr("drawable") ?: readText(c)
+                    if (text.isNotEmpty() && text !in names) names.add(text)
+                }
+                event == XmlPullParser.END_TAG && c.name == "category" && names != null -> {
+                    if (names.isNotEmpty()) result.add(PackCategory(title.orEmpty(), names))
+                    title = null; names = null
+                }
+            }
+            event = c.next()
+        }
+        return result
+    }
+
+    /** 读到当前标签的文本并停在它的 END_TAG（调用方接着 next() 走下一个标签）。 */
+    private fun readText(c: XmlCursor): String {
+        val sb = StringBuilder()
+        var event = c.next()
+        while (event != XmlPullParser.END_TAG && event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.TEXT) sb.append(c.text.orEmpty())
+            event = c.next()
+        }
+        return sb.toString().trim()
+    }
+
+    /**
      * Launcher-style picker ordering (cf. Nova/Lawnchair): icons the pack already
      * maps to this app's component float to the top, then entries whose drawable
      * name hints at the app (label or package segment), then everything else
@@ -72,6 +202,7 @@ object IconPackEngine {
      * an alias component finds the shared icon). A query naming the
      * app itself (label or package) is treated as "icons for this app": instead
      * of discarding everything, its hint-matched icons survive the filter.
+     * 带命中原因的分组搜索见 [PackSearch]（批 5）。
      */
     internal fun sortPackIcons(
         icons: List<PackIcon>,
@@ -147,43 +278,56 @@ object IconPackEngine {
     }
 
     /**
-     * 列出指定图标包里的全部图标（来自 appfilter.xml 的 <item> 节点，按 drawable 聚合——
-     * 一个图标一格，引用它的 component 全部保留），供 UI 呈现手动选择/浏览图标资产。
+     * 一个图标包的目录：appfilter 的映射与分类目录的并集（见 [buildCatalogue]）。读不出来（包没了、资源打不开、
+     * XML 坏了）返回 null——调用方报「读不出来」，与「空目录」（icons 为空、error 不设）分开。
      */
-    fun listAllIcons(context: Context, iconPackPkg: String): List<PackIcon>? {
-        val result = mutableListOf<PackIconEntry>()
+    fun loadCatalogue(context: Context, iconPackPkg: String): PackCatalogue? {
+        val t0 = System.currentTimeMillis()
         try {
             val packRes = context.packageManager.getResourcesForApplication(iconPackPkg)
+            val entries = mutableListOf<PackIconEntry>()
             val xmlId = packRes.getIdentifier("appfilter", "xml", iconPackPkg)
-            if (xmlId == 0) return emptyList()
-
-            packRes.getXml(xmlId).use { xml ->
-                var event = xml.next()
-                while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
-                    if (event == org.xmlpull.v1.XmlPullParser.START_TAG && xml.name == "item") {
-                        val comp = xml.getAttributeValue(null, "component")
-                        val drawable = xml.getAttributeValue(null, "drawable")
-                        if (drawable != null) {
-                            val pkg = if (comp != null) extractComponentPackage(comp) else null
-                            result.add(PackIconEntry(
-                                componentRaw = comp ?: "",
-                                componentPackage = pkg,
-                                drawableName = drawable
-                            ))
-                        }
-                    }
-                    event = xml.next()
-                }
+            if (xmlId != 0) {
+                packRes.getXml(xmlId).use { xml -> entries.addAll(readAppFilter(PullParserCursor(xml))) }
             }
+            val t1 = System.currentTimeMillis()
+            val categoryXml = readCategories(packRes, iconPackPkg)
+            val t2 = System.currentTimeMillis()
+            val catalogue = buildCatalogue(entries, categoryXml) { name ->
+                packRes.getIdentifier(name, "drawable", iconPackPkg) != 0
+            }
+            TraceLogger.d(PERF_TAG, "catalogue $iconPackPkg appfilter=${t1 - t0}ms entries=${entries.size} " +
+                "categories=${t2 - t1}ms names=${categoryXml.sumOf { it.iconNames.size }} resolve=${System.currentTimeMillis() - t2}ms " +
+                "icons=${catalogue.icons.size} unresolved=${catalogue.unresolved}")
+            return catalogue
         } catch (e: Exception) {
-            TraceLogger.w(TAG, "listAllIcons failed: ${e.message}")
+            TraceLogger.w(TAG, "loadCatalogue failed: ${e.message}")
             return null // never expose a partially parsed catalogue
         }
-        // Real packs (e.g. Pure) ship duplicate <item> lines (same component+drawable
-        // repeated); the browse grid keys on the drawable, so an icon listed twice
-        // would crash Compose with "Key was already used". Aggregation also dedupes.
-        return aggregatePackIcons(result)
     }
+
+    /** 分类目录：编译资源 xml/drawable 优先；没有就读包的 assets/drawable.xml；都没有 = 空表（不算失败）。 */
+    private fun readCategories(packRes: android.content.res.Resources, iconPackPkg: String): List<PackCategory> {
+        val xmlId = packRes.getIdentifier("drawable", "xml", iconPackPkg)
+        if (xmlId != 0) {
+            packRes.getXml(xmlId).use { xml -> return readCategoryXml(PullParserCursor(xml)) }
+        }
+        return try {
+            packRes.assets.open("drawable.xml").use { stream ->
+                val parser = android.util.Xml.newPullParser()
+                parser.setInput(stream, null)
+                readCategoryXml(PullParserCursor(parser))
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /**
+     * 列出指定图标包里的全部图标（appfilter 的映射与分类目录的并集，按 drawable 聚合——一个图标一格，
+     * 引用它的 component 全部保留），供 UI 呈现手动选择 / 保存前核对。读不出来返回 null。
+     */
+    fun listAllIcons(context: Context, iconPackPkg: String): List<PackIcon>? = loadCatalogue(context, iconPackPkg)?.icons
 
     /**
      * 从图标包中按指定 drawable 名渲染到位图（用于浏览预览），
@@ -244,7 +388,8 @@ object IconPackEngine {
         }
     }
 
-    /** Resolve the same drawable name the grid would pass to the shared renderer. */
+    /** Resolve the same drawable name the grid would pass to the shared renderer.
+     *  只按显式映射——分类目录里的图标不会成为自动选图的结果。 */
     internal fun findMatchingDrawable(
         context: Context,
         iconPackPkg: String,
@@ -254,22 +399,11 @@ object IconPackEngine {
             val packRes = context.packageManager.getResourcesForApplication(iconPackPkg)
             val xmlId = packRes.getIdentifier("appfilter", "xml", iconPackPkg)
             if (xmlId == 0) return null
-
             val xml = packRes.getXml(xmlId)
-            var event = xml.next()
-            while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
-                if (event == org.xmlpull.v1.XmlPullParser.START_TAG && xml.name == "item") {
-                    val comp = xml.getAttributeValue(null, "component")
-                    val drawable = xml.getAttributeValue(null, "drawable")
-                    if (comp != null && drawable != null) {
-                        // component = "ComponentInfo{targetPkg/targetPkg.SplashActivity}"
-                        val pkg = extractComponentPackage(comp)
-                        if (pkg == targetPkg) {
-                            return drawable
-                        }
-                    }
+            xml.use {
+                for (entry in readAppFilter(PullParserCursor(it))) {
+                    if (entry.componentPackage == targetPkg) return entry.drawableName
                 }
-                event = xml.next()
             }
         } catch (e: Exception) {
             TraceLogger.w(TAG, "appfilter parse failed: ${e.message}")
