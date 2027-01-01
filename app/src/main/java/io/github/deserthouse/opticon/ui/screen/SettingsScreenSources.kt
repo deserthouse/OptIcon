@@ -4,7 +4,10 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -66,11 +69,12 @@ import io.github.deserthouse.opticon.util.sourceDisplayName
 
 /** 订阅源管理与致谢组件（Q20 拆分自 SettingsScreen.kt）。 */
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SourceFormatPicker(
     selected: SourceFormat?,
     enabled: Boolean = true,
-    // OI26-12：没选格式时保存/添加不可用，原因写在格式这一组的标题下面
+    // OI26-12：没选格式时保存/添加不可用，原因写在格式这一组的标题旁边
     showRequiredHint: Boolean = false,
     onSelect: (SourceFormat) -> Unit
 ) {
@@ -92,12 +96,19 @@ internal fun SourceFormatPicker(
         )
     )
     Column {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // 标题在左、「必选」提示在右，放得下就同一行；放不下时提示整体换到下一行（FlowRow）。
+        // 不能让标题去分剩余宽度：2.0 倍字体下提示占掉大半行，标题被挤成一条窄柱、单词拆成「Da / ta / for / ma / t」，
+        // 下面的选项全被顶出屏幕（2027-01-02 套件 d8 抓到；取证在 2.0 倍字体下截的是选了格式之后的样子，没看到）
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            itemVerticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
                 stringResource(R.string.source_format_label),
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (showRequiredHint && selected == null) {
                 Text(
