@@ -227,19 +227,10 @@ class AppListViewModel(application: Application) : AndroidViewModel(application)
     }
 
 
-    /** 从磁盘加载规则库（需用户先同步）。
-     *
-     * 与同步收尾共用 RuleLibraryLoader：旧版 base64 规则文件只在当前源确实是 Legacy JSON 时
-     * 才导入。此前这里「只要旧文件还在就导入」，应用进程一重启，刚同步好的规则库就被旧内容
-     * 覆盖（修复批 X-21 的启动入口）。 */
+    /** 从磁盘加载规则库（需用户先同步）。走哪条路见 [loadRuleLibraryForActiveSource]。 */
     private fun initializeIconLibEngine() {
         try {
-            val context = getApplication<Application>().applicationContext
-            val activeId = PreferenceManager.getActiveAniaSourceId()
-            val routedFormat = SubscriptionManager.resolveFormat(
-                null, PreferenceManager.getSourceUrl(activeId) ?: ""
-            )
-            when (io.github.deserthouse.opticon.engine.RuleLibraryLoader.load(context, routedFormat)) {
+            when (loadRuleLibraryForActiveSource(getApplication<Application>().applicationContext)) {
                 io.github.deserthouse.opticon.engine.RuleSyncFollowUp.Load.INGEST_LEGACY_RULES ->
                     TraceLogger.i(TAG, "Subscription rules loaded: ${IconLibEngine.getIndexedCount()} entries")
                 io.github.deserthouse.opticon.engine.RuleSyncFollowUp.Load.READ_SNAPSHOT ->
@@ -251,4 +242,18 @@ class AppListViewModel(application: Application) : AndroidViewModel(application)
             TraceLogger.e(TAG, "IconLibEngine UI init failed", e)
         }
     }
+}
+
+/** 按当前选中的规则源把规则库从磁盘载入内存。与同步收尾共用 RuleLibraryLoader：旧版 base64 规则文件只在当前源确实是
+ *  Legacy JSON 时才导入——此前首页这里「只要旧文件还在就导入」，应用进程一重启，刚同步好的规则库就被旧内容覆盖
+ *  （修复批 X-21 的启动入口）。
+ *
+ *  首页启动与详情页共用（2027-01-01 盲审）：详情页可能在进程被回收之后直接恢复，首页的 ViewModel 没机会先跑，
+ *  内存里就没有规则库——预览查不到、保存也烘不出图。已经载入过时调用方自己跳过（`IconLibEngine.isLoaded()`）。 */
+internal fun loadRuleLibraryForActiveSource(
+    context: Context
+): io.github.deserthouse.opticon.engine.RuleSyncFollowUp.Load {
+    val activeId = PreferenceManager.getActiveAniaSourceId()
+    val routedFormat = SubscriptionManager.resolveFormat(null, PreferenceManager.getSourceUrl(activeId) ?: "")
+    return io.github.deserthouse.opticon.engine.RuleLibraryLoader.load(context, routedFormat)
 }

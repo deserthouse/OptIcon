@@ -133,11 +133,11 @@ object IconEngine {
         try {
             val res = context.packageManager.getResourcesForApplication(iconPackPkg)
             val id = res.getIdentifier(drawableName, "drawable", iconPackPkg)
-            if (id == 0) return BakeResult(null, HitSource.AUTO_MISS, "drawable not found")
+            if (id == 0) return BakeResult(null, HitSource.AUTO_MISS, BakeDetail.DRAWABLE_NOT_FOUND)
             val drawable = res.getDrawable(id, null)
             val adaptive = drawable as? android.graphics.drawable.AdaptiveIconDrawable
             val foreground = if (adaptive == null) drawable else adaptive.foreground
-            if (foreground == null) return BakeResult(null, HitSource.AUTO_MISS, "missing foreground")
+            if (foreground == null) return BakeResult(null, HitSource.AUTO_MISS, BakeDetail.MISSING_FOREGROUND)
             val src = drawableToBitmap(foreground, OUTPUT_SIZE)
             val pixels = IntArray(OUTPUT_SIZE * OUTPUT_SIZE)
             try {

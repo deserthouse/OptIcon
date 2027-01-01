@@ -776,8 +776,9 @@ d15() {  # 内置应用图标源（完美图标补全计划）从同步入口做
   [ -n "${sx:-}" ] || { check "D15 进入应用图标源分区" false; return; }
   clear_logs
   as input tap "$sx" "$sy"
-  # 上限 30 分钟。成功的状态行是「Icon library synced: N icons, M of your apps covered」（批 W U15 换了说法）；进度文案里没有 synced 这个词
-  local st; st=$(wait_status "$ty" "Icon library synced|PICP sync failed|Failed to download PICP|Fetch failed|previous library kept|exceeds the size limit" 1800)
+  # 上限 30 分钟。成功的状态行是「Icon library synced: N icons, M of your apps covered」（批 W U15 换了说法）；进度文案里没有 synced 这个词。
+  # 词表里原有一个「Fetch failed」——那是详情页图标库那一句旧文案（批 3 删了），设置页的状态行从来不说这句，是个死分支，一并去掉
+  local st; st=$(wait_status "$ty" "Icon library synced|PICP sync failed|Failed to download PICP|previous library kept|exceeds the size limit" 1800)
   note "D15 内置应用图标源同步的状态行" "$st"
   shot d15-01-after
   local pkgs icons
@@ -877,9 +878,9 @@ detail_switch() {  # detail_switch on|off：详情页顶上的开关，已经是
   if [ "$1" = "on" ]; then node_xy "Current source" >/dev/null 2>&1 && return 0; else node_xy "Current source" >/dev/null 2>&1 || return 0; fi
   tap_node "Enable custom notification icon"; sleep 2
 }
-leave_discard() {  # 详情页上有没保存的改动：返回 →「Discard」；没有改动就直接回首页
+leave_discard() {  # 详情页上有没保存的改动：返回 →「Discard draft」；没有改动就直接回首页
   tap_node "Back"; sleep 2
-  dump; node_xy "Discard" >/dev/null 2>&1 && { tap_node "Discard"; sleep 2; }
+  dump; node_xy "Discard draft" >/dev/null 2>&1 && { tap_node "Discard draft"; sleep 2; }
 }
 settings_find() {  # settings_find 文字：设置页从顶部滚到底找这段文字。top = 一进来就能看到；none = 翻到底都没有
   local k sig="" prev=""

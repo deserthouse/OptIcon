@@ -106,7 +106,7 @@
     <string name="detail_enable_hint">Turn the switch on above to configure how this app replaces its notification icon. When off, this app falls back to the rule-library icon (or stays native if no rule covers it).</string>
     <string name="source_prefix">Source: %s</string>
         <string name="save_blocked_no_icon">No compliant icon could be generated — nothing was saved. Your previous settings and icon are kept.</string>
-    <string name="config_saved">Saved &amp; published — new notifications from this app will use it</string>
+    <string name="config_saved">Icon settings saved</string>
 
     <string name="strategy_fankes_covered">This app is already covered in the adaptation library.</string>
     <string name="strategy_fankes_not_covered">Not covered by the library yet — see request option below.</string>
@@ -117,10 +117,8 @@
     <string name="algo_source_material_desc">Pick from categorized Material icons</string>
     <string name="algo_source_emoji">Emoji / text</string>
     <string name="algo_source_emoji_desc">Render an emoji or a letter as the icon</string>
-    <string name="algo_source_emoji_hint">Emoji or single character</string>
-    <string name="picp_go_to_settings">Go to Settings → App icon sources to download</string>
+    <string name="algo_source_emoji_hint">Emoji or text</string>
     <string name="strategy_picp_not_downloaded">No PICP icon assets available locally. Check for updates?</string>
-    <string name="strategy_picp_submit_hint">If still not available after updating, submit an icon request to the Perfect Icons Project.</string>
     <string name="strategy_picp_submit_btn">Submit icon request on GitHub</string>
     <string name="strategy_asset_open_pack_app">Open icon pack app</string>
     <string name="no_icon_packs_installed">No compatible packs found. Install or enable a pack, then check again.</string>
@@ -154,8 +152,6 @@
     <string name="asset_sub_pack">Icon pack</string>
     <string name="asset_picp_ready">Asset ready</string>
     <string name="asset_picp_download">Fetch asset</string>
-    <string name="picp_download_retry">Retry fetch</string>
-    <string name="picp_download_failed">Fetch failed — check the source/network and retry</string>
     <string name="packs_loading">Loading icon packs…</string>
     <!-- Q batch: Q4 app load failure / Q7 PICP sync i18n / Q10 preview rejected / Q19 locale failure -->
     <string name="app_load_failed">Couldn\'t load this app</string>
@@ -199,7 +195,6 @@
     <string name="source_captured_desc">Redraw from the original icon captured from the notification shade</string>
     <string name="badge_covered">Covered</string>
     <string name="badge_cached">Cached</string>
-    <string name="badge_need_download">Needs download</string>
     <string name="badge_captured">Captured</string>
     <string name="strategy_fankes_label_short">Rule library (ANIP)</string>
     <string name="strategy_fankes_desc">Icons come from the community-maintained ANIP rule library</string>
@@ -210,7 +205,7 @@
     <string name="save_blocked_guard">Couldn\'t extract a compliant glyph from this source — try a different image (e.g. an icon on a solid background).</string>
     <string name="save_failed">Save failed — try again. If it keeps failing, check storage permissions.</string>
     <string name="save_partial_newer_draft">Previous version saved — you still have newer unsaved changes.</string>
-    <string name="config_saved_disabled">Saved — custom icon is off; notifications fall back to the rule library / native icon.</string>
+    <string name="config_saved_disabled">Custom icon turned off for this app</string>
     <string name="save_recovery_pending">Publish failed and auto-recovery failed too. Your previous icon is kept; a recovery record was saved and will be finalized next time the app starts.</string>
     <string name="save_disable_cleanup_failed">Custom icon is now off, but cleaning up the old file failed. This does not affect how icons work.</string>
     <string name="save_in_progress">Saving — please wait a moment.</string>
@@ -425,9 +420,9 @@
     <string name="pill_adaptive">Adaptive</string>
     <string name="pill_noncompliant">Not compliant</string>
     <string name="unsaved_title">Unsaved changes</string>
-    <string name="unsaved_body">You changed this app icon settings but have not saved. Save before leaving?</string>
+    <string name="unsaved_body">This app’s icon draft isn’t saved yet. Save before leaving? The color policy applies immediately and isn’t affected.</string>
     <string name="unsaved_save">Save &amp; leave</string>
-    <string name="unsaved_discard">Discard</string>
+    <string name="unsaved_discard">Discard draft</string>
 
     <!-- UI redesign v0.5.0 — hero status card -->
     <string name="hero_active_subtitle">Module connected · Apps configured: %1$d</string>
@@ -440,4 +435,27 @@
     <string name="restart_result_ok">Command sent — SystemUI is restarting</string>
     <string name="restart_result_failed">Restart failed — check root permission%1$s</string>
     <string name="restart_result_error">Could not launch su: %1$s</string>
+    <!-- 批 3（2027-01-01）：说得清——预览无图的原因、图标库的状态、保存提示、放弃对话框 -->
+    <string name="unsaved_keep_editing">Keep editing</string>
+    <string name="emoji_first_char_note">Only the first character is drawn</string>
+    <string name="preview_missing_rules_not_synced">The rule library hasn’t been synced yet. Once it is, apps it covers will appear here.</string>
+    <string name="preview_missing_not_in_rules">“%1$s” isn’t in the current rule library.</string>
+    <string name="preview_missing_asset_unreadable">This source’s asset can’t be read on this device. Pick it again.</string>
+    <string name="preview_missing_not_adaptive">This app’s icon doesn’t support layer extraction.</string>
+    <string name="preview_failed_hint">The preview couldn’t be generated. Retry, or choose a different source.</string>
+    <string name="preview_action_change_source">Choose a source</string>
+    <string name="preview_action_sync_rules">Sync rules</string>
+    <string name="preview_action_retry">Retry</string>
+    <string name="link_open_failed">No app can open this link. The address was copied to the clipboard.</string>
+    <string name="badge_picp_not_synced">Not synced</string>
+    <string name="picp_library_not_synced">The icon library hasn’t been synced yet. Once it is, apps it covers will appear here.</string>
+    <string name="picp_go_to_settings_btn">Sync in Settings</string>
+    <string name="picp_sync_size_hint">You’ll be asked to confirm the download size first.</string>
+    <string name="picp_not_in_library">“%1$s” isn’t in the icon library yet.</string>
+    <string name="picp_request_hint">You can request this app’s icon from the Perfect Icons Project.</string>
+    <string name="picp_unreadable">The icon library covers this app, but its icon file can’t be read on this device.</string>
+    <string name="picp_resync">Sync again</string>
+    <string name="hide_builtin_title">Hide built-in source?</string>
+    <string name="hide_builtin_body">%1$s will be hidden from this list. You can bring it back with “Restore Default” in the same section.</string>
+    <string name="hide_builtin_btn">Hide</string>
 </resources>

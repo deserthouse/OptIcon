@@ -510,14 +510,24 @@ internal fun SourceSection(
         }
     }
     pendingDelete?.let { source ->
+        // 内置源删不掉，只是隐藏（PreferenceManager.removeCustomSource 的内置分支），之后能在同一分区用
+        // 「恢复默认」找回来——确认框照实说，不用「不可撤销」（OI26-12 的文案部分，2027-01-01）；自定义源才是真删除
+        val builtin = PreferenceManager.isBuiltinSource(source.id)
         AlertDialog(onDismissRequest = { pendingDelete = null },
-            title = { Text(stringResource(R.string.delete_source_title)) },
-            text = { Text(stringResource(R.string.delete_source_body, getSourceDisplayName(source))) },
+            title = { Text(stringResource(if (builtin) R.string.hide_builtin_title else R.string.delete_source_title)) },
+            text = {
+                Text(stringResource(if (builtin) R.string.hide_builtin_body else R.string.delete_source_body, getSourceDisplayName(source)))
+            },
             confirmButton = {
                 TextButton(onClick = {
                     pendingDelete = null
                     onDeleteSource(source.id)
-                }) { Text(stringResource(R.string.delete_btn), color = MaterialTheme.colorScheme.error) }
+                }) {
+                    Text(
+                        stringResource(if (builtin) R.string.hide_builtin_btn else R.string.delete_btn),
+                        color = if (builtin) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    )
+                }
             },
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text(stringResource(R.string.cancel)) } })
     }

@@ -47,7 +47,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.deserthouse.opticon.R
 import io.github.deserthouse.opticon.engine.IconLibEngine
+import io.github.deserthouse.opticon.engine.PicpAvailability
 import io.github.deserthouse.opticon.engine.PicpEngine
+import io.github.deserthouse.opticon.engine.picpAvailability
 import io.github.deserthouse.opticon.ui.state.AlgoSource
 import io.github.deserthouse.opticon.ui.state.FlatSource
 import io.github.deserthouse.opticon.ui.state.selectedFlatSource
@@ -76,8 +78,17 @@ fun SourcePickerSheet(
     val rulesCovered by produceState(false, state.packageName) {
         value = withContext(Dispatchers.IO) { IconLibEngine.hasIcon(state.packageName) }
     }
-    val picpCached by produceState(false, state.packageName) {
-        value = withContext(Dispatchers.IO) { PicpEngine.hasIcon(state.packageName, ctx) }
+    // OI26-07（2027-01-01）：徽章按图标库的状态给——没同步过写「未同步」；同步过但没有这个应用就不挂徽章。
+    // 原先这两种都写「需下载」，像是叫用户去下载什么
+    val picp by produceState<PicpAvailability?>(null, state.packageName) {
+        value = withContext(Dispatchers.IO) {
+            picpAvailability(PicpEngine.getIndexedCount(ctx), PicpEngine.hasIcon(state.packageName, ctx), null)
+        }
+    }
+    val picpBadge = when (picp) {
+        PicpAvailability.READY -> stringResource(R.string.badge_cached)
+        PicpAvailability.LIBRARY_NOT_SYNCED -> stringResource(R.string.badge_picp_not_synced)
+        else -> null
     }
     val selectedSource = selectedFlatSource(
         state.strategy, state.assetSubStrategy, state.algoSource, state.capturedOriginalInUse
@@ -135,8 +146,7 @@ fun SourcePickerSheet(
                 icon = Icons.Rounded.CloudDownload,
                 title = "PICP",
                 desc = stringResource(R.string.source_picp_desc),
-                badge = if (picpCached) stringResource(R.string.badge_cached)
-                        else stringResource(R.string.badge_need_download),
+                badge = picpBadge,
                 selected = selectedSource == FlatSource.Picp,
                 onClick = { onPick(FlatSource.Picp) }
             )

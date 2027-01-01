@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -29,11 +31,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -55,7 +62,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.takeOrElse
+import io.github.deserthouse.opticon.R
 import io.github.deserthouse.opticon.ui.session.EditorSessionCore
+import io.github.deserthouse.opticon.ui.session.MissingReason
+import io.github.deserthouse.opticon.ui.session.missingReasonTextRes
 import io.github.deserthouse.opticon.ui.state.StatusBarMode
 import kotlin.math.roundToInt
 import io.github.deserthouse.opticon.ui.theme.OptShapes
@@ -69,8 +79,14 @@ fun PreviewCard(
     preview: EditorSessionCore.PreviewState,
     onToggleMode: () -> Unit,
     modifier: Modifier = Modifier,
+    // OI26-03 / OI26-06（2027-01-01）：没有图可看时的下一步。函数参数排在两个字符串参数之前——调用方的尾随
+    //  lambda 落不到它们上（后面的参数是 String，类型对不上会直接编译失败，不会悄悄错绑）；modifier 仍是第一个可选参数
+    onPickSource: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onRetry: () -> Unit = {},
     // D02：当前结果来源归属标签（空=不显示）
-    sourceTag: String = ""
+    sourceTag: String = "",
+    appName: String = ""
 ) {
     // A5.2（R2-06）：分态单源派生（此前 isRedrawing/rejected 双布尔散布）
     val isRedrawing = preview is EditorSessionCore.PreviewState.Updating
@@ -115,6 +131,51 @@ fun PreviewCard(
                 modeLabel = stringResource(mode.labelRes),
                 onToggleMode
             )
+
+            val missing = preview as? EditorSessionCore.PreviewState.Missing
+            val failed = preview as? EditorSessionCore.PreviewState.Failed
+            val changeSource = stringResource(R.string.preview_action_change_source)
+            when {
+                // OI26-03（2027-01-01）：没有图可看的时候，模拟状态栏上只有一个问号、下面两行图例，都解释不了
+                // 「为什么没有」。换成一句原因和对应的下一步；状态栏与图例只在有图时出现。
+                missing != null -> PreviewWithoutImage(
+                    icon = Icons.Rounded.Info,
+                    message = if (missing.reason == MissingReason.NOT_IN_RULES) stringResource(R.string.preview_missing_not_in_rules, appName)
+                              else stringResource(missingReasonTextRes(missing.reason)),
+                    primary = if (missing.reason == MissingReason.RULES_NOT_SYNCED) {
+                        stringResource(R.string.preview_action_sync_rules) to onOpenSettings
+                    } else changeSource to onPickSource,
+                    secondary = if (missing.reason == MissingReason.RULES_NOT_SYNCED) changeSource to onPickSource else null
+                )
+                // OI26-06：生成出异常。屏幕上原有的那张是上一个来源或上一组参数的图，ViewModel 已撤下
+                failed != null -> PreviewWithoutImage(
+                    icon = Icons.Rounded.ErrorOutline,
+                    message = stringResource(R.string.preview_failed_hint),
+                    primary = stringResource(R.string.preview_action_retry) to onRetry,
+                    secondary = changeSource to onPickSource
+                )
+                // 拒绝生成又没有可看的剪影：同样只留一句说明（原先画一条带禁止符号的状态栏）
+                rejected && bitmap == null -> PreviewWithoutImage(
+                    icon = Icons.Rounded.Block,
+                    error = true,
+                    message = stringResource(R.string.preview_rejected_hint),
+                    primary = changeSource to onPickSource,
+                    secondary = null
+                )
+                // 生成中且没有旧图：一行等高的进度，不画空状态栏
+                isRedrawing && bitmap == null -> Row(
+                    Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Text(
+                        text = stringResource(R.string.preview_generating),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                else -> {
 
             // Status bar simulation
             Box(
@@ -182,15 +243,7 @@ fun PreviewCard(
                 }
             }
 
-            // OV-01：Missing 态引导文案（放裁剪槽外，长文本不截断）
-            if (!isRedrawing && bitmap == null && !rejected) {
-                Text(
-                    text = stringResource(io.github.deserthouse.opticon.R.string.preview_missing_hint),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
-                )
-            }
+            // OV-01 的「Missing 态引导文案」已并入上面的无图分支（OI26-03，2027-01-01）
             // D02 补全：当前结果来源归属行
             if (!isRedrawing && !rejected && bitmap != null && sourceTag.isNotBlank()) {
                 Text(
@@ -259,6 +312,45 @@ fun PreviewCard(
                     }
                 }
             }
+                } // 有图可看的分支（状态栏 + 来源 / 拒绝说明 + 图例）
+            } // when
+        }
+    }
+}
+
+/** 预览卡没有图可看时的正文（OI26-03）：一句原因，下一步的主动作是实心按钮，其余是文字按钮；
+ *  放不下时按钮各自换行（2.0 倍字体）。有图可看时不出现这张卡——状态栏和图例才是那时的内容。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PreviewWithoutImage(
+    icon: ImageVector,
+    message: String,
+    primary: Pair<String, () -> Unit>,
+    secondary: Pair<String, () -> Unit>?,
+    error: Boolean = false
+) {
+    val tint = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        Modifier.fillMaxWidth().heightIn(min = 88.dp).padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.Top) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = tint)
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Button(onClick = primary.second) { Text(primary.first) }
+            secondary?.let { (label, onClick) -> TextButton(onClick = onClick) { Text(label) } }
         }
     }
 }

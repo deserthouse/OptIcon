@@ -125,7 +125,7 @@ editor_text() {  # 只传下面三个固定的用例值，竖线须作为字面�
   tap_node "Current source" || return 1
   sleep 2
   scroll_to_node "Emoji / text" && tap_node "Emoji / text" || return 1
-  wait_node "Emoji or single character" 0 15 >/dev/null && tap_field 0 || return 1
+  wait_node "Emoji or text" 0 15 >/dev/null && tap_field 0 || return 1   # 批 3：提示改了措辞（不再是「single character」）
   sleep 1
   as input keyevent KEYCODE_MOVE_END KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL
   as "input text '$1'"
@@ -152,7 +152,7 @@ editor_draft() {
   check "D27 最后一次操作是关闭，恢复后仍为关闭" editor_off || return 1
   detail_switch on
   check "D27 重新开启仍显示 A|B" wait_node "A|B" 0 15 || return 1
-  tap_node "Back" && wait_node "Unsaved changes" 0 15 >/dev/null && tap_node "Discard" || return 1
+  tap_node "Back" && wait_node "Unsaved changes" 0 15 >/dev/null && tap_node "Discard draft" || return 1   # 批 3：按钮写明丢的是草稿
   wait_node "Settings" 0 15 >/dev/null && open_detail "$W_APP" || return 1
   check "D27 放弃后重新进入已回到原配置" wait_node "Source: Disabled" 0 15 || return 1
   detail_switch on
