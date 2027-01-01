@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -75,6 +76,7 @@ import io.github.deserthouse.opticon.R
 import io.github.deserthouse.opticon.util.PreferenceManager
 import io.github.deserthouse.opticon.util.SdkGates
 import io.github.deserthouse.opticon.ui.theme.OptShapes
+import io.github.deserthouse.opticon.ui.session.view
 import io.github.deserthouse.opticon.ui.viewmodel.SettingsViewModel
 
 /** Q20 拆分：本文件只留页面编排；共享原语见 SettingsScreenShared.kt，
@@ -94,22 +96,16 @@ fun SettingsScreen(navController: NavController, viewModel: SettingsViewModel = 
     val rootAvailable by viewModel.rootAvailable.collectAsState()
     val rechecking by viewModel.rechecking.collectAsState()
     val rootChecking by viewModel.rootChecking.collectAsState()
-    val aniaSyncFailed by viewModel.aniaSyncFailed.collectAsState()
-    val picpSyncFailed by viewModel.picpSyncFailed.collectAsState()
     val emojiUnlocked by viewModel.emojiUnlocked.collectAsState()
     val rambleExtraShown by viewModel.rambleExtraShown.collectAsState()
     val shadeAppIconMode by viewModel.shadeAppIconMode.collectAsState()
     val forceMono by viewModel.forceMono.collectAsState()
     val aniaSources by viewModel.aniaSources.collectAsState()
     val activeAniaSource by viewModel.activeAniaSource.collectAsState()
-    val aniaSyncing by viewModel.aniaSyncing.collectAsState()
-    val aniaSyncStatus by viewModel.aniaSyncStatus.collectAsState()
-    val aniaIconCount by viewModel.aniaIconCount.collectAsState()
+    val aniaSync by viewModel.aniaSync.collectAsState()
     val picpSources by viewModel.picpSources.collectAsState()
     val activePicpSource by viewModel.activePicpSource.collectAsState()
-    val picpSyncing by viewModel.picpSyncing.collectAsState()
-    val picpSyncStatus by viewModel.picpSyncStatus.collectAsState()
-    val picpCount by viewModel.picpCount.collectAsState()
+    val picpSync by viewModel.picpSync.collectAsState()
     val showAddSource by viewModel.showAddSource.collectAsState()
     val showEditSource by viewModel.showEditSource.collectAsState()
     val showPicpSizeConfirm by viewModel.showPicpSizeConfirm.collectAsState()
@@ -152,7 +148,9 @@ fun SettingsScreen(navController: NavController, viewModel: SettingsViewModel = 
                 navigationIcon = { IconButton(onClick = { navController.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer))
         }) { padding ->
-        Column(Modifier.fillMaxSize().widthIn(max = 640.dp).padding(padding).padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
+        // OI26-11（2027-01-01）：限宽顺序同详情页——fillMaxSize 会把最小约束锁成父宽，widthIn 排在它后面收不住；
+        // wrapContentWidth 先放松最小约束，宽窗 / 横屏下内容才会收到 640dp 并居中（手机竖屏宽度不足 640dp，看不出差别）
+        Column(Modifier.fillMaxSize().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 640.dp).padding(padding).padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
             Spacer(Modifier.height(12.dp))
 
             // ── 状态区 ──（ST-01：两行各有自己的刷新，只有 Root 那一行会请求 su）
@@ -193,15 +191,14 @@ fun SettingsScreen(navController: NavController, viewModel: SettingsViewModel = 
                     val aniaBuiltinHidden = aniaSources.none { it.id == "ania_raw" }
                     val picpBuiltinHidden = picpSources.none { it.id == "picp_github" }
 
-                    SourceSection(stringResource(R.string.ania_section_title), aniaSources, activeAniaSource, aniaIconCount, aniaSyncing, aniaSyncStatus,
-                        statusIsError = aniaSyncFailed,
+                    // OI26-05：进度与结果按发起同步的源归属，各分区按自己当前选中的源取一份
+                    SourceSection(stringResource(R.string.ania_section_title), aniaSources, activeAniaSource, aniaSync.view(activeAniaSource),
                         onSelect = viewModel::setActiveAniaSource, onSync = viewModel::syncAnia,
                         onAddSource = viewModel::startAddSource, onEditSource = viewModel::startEditSource, onDeleteSource = viewModel::removeSource,
                         restoreLabel = if (aniaBuiltinHidden) stringResource(R.string.restore_default_ania) else null,
                         onRestoreDefault = if (aniaBuiltinHidden) viewModel::restoreDefaultAnia else null)
                     Spacer(Modifier.height(8.dp))
-                    SourceSection(stringResource(R.string.picp_section_title), picpSources, activePicpSource, picpCount, picpSyncing, picpSyncStatus,
-                        statusIsError = picpSyncFailed,
+                    SourceSection(stringResource(R.string.picp_section_title), picpSources, activePicpSource, picpSync.view(activePicpSource),
                         onSelect = viewModel::setActivePicpSource, onSync = viewModel::syncPicp,
                         onAddSource = viewModel::startAddSource, onEditSource = viewModel::startEditSource, onDeleteSource = viewModel::removeSource,
                         restoreLabel = if (picpBuiltinHidden) stringResource(R.string.restore_default_picp) else null,

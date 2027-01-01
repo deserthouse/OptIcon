@@ -161,7 +161,7 @@
     <!-- 修复批 X-22：进程级同步互斥，第二次发起得到的口径 -->
     <string name="sync_busy">已有同步正在进行，请等它结束</string>
     <!-- 修复批 X-02：待确认格式的源不能同步，引导用户去编辑 -->
-    <string name="sync_format_unspecified">这个源还没有选择数据格式——请编辑该源、选定它提供的数据格式后再同步</string>
+    <string name="sync_format_unspecified">这个源还没有选择数据格式——在它那一行点「选择格式」</string>
     <string name="picp_fail_invalid">PICP 压缩包无效：%1$s</string>
     <string name="picp_fail_generic">PICP 同步失败：%1$s</string>
     <!-- 批 SYNC V1/V4：原子更新失败口径（各情形均保留现有图标库） -->
@@ -256,7 +256,7 @@
     <string name="delete_source_body">将从订阅源列表移除「%1$s」，此操作不可撤销。</string>
     <string name="delete_btn">删除</string>
     <string name="na_label">不适用</string>
-    <string name="cd_sync">同步订阅源</string>
+    <string name="cd_sync_named">同步%1$s</string>
     <string name="cd_edit_source">编辑订阅源</string>
     <string name="cd_more_options">更多选项</string>
     <string name="source_project_page">项目主页</string>
@@ -340,7 +340,7 @@
     <string name="source_format_picp">PICP 整库包</string>
     <string name="source_format_picp_desc">完美图标计划整库归档</string>
     <!-- 修复批 X-02：待确认格式的自定义源——两个列表都显示，带提示等用户选定 -->
-    <string name="source_format_unspecified_hint">待选择数据格式——同步前请编辑该源，选定它提供的数据格式</string>
+    <string name="source_format_unspecified_hint">还没有选择数据格式</string>
     <string name="cd_cancel_sync">取消同步</string>
     <!-- 修复批 X-09：首次同步应用图标库前的体积确认，只弹一次（替代原先被进度回调立刻覆盖的状态行提示） -->
     <string name="picp_size_confirm_title">同步整个图标库？</string>
@@ -360,11 +360,10 @@
     <string name="status_checking">检测中…</string>
     <string name="hero_checking_subtitle">正在与 hook 通信，请稍候…</string>
     <string name="root_status_checking">正在检测 su 权限…</string>
-    <string name="about_slogan">——让每一个通知图标都符合原生规范。</string>
     <string name="empty_no_apps_title">没有找到应用</string>
-    <string name="empty_visibility_title">应用列表被系统拦截</string>
-    <string name="empty_visibility_body">系统只暴露了极少数应用。请在系统设置中允许 OptIcon「获取应用列表」（MIUI/HyperOS：应用信息 → 权限 → 获取应用列表），然后刷新。</string>
-    <string name="empty_no_apps_body">换个关键词或筛选条件试试</string>
+    <string name="empty_few_apps_title">能看到的应用很少</string>
+    <string name="empty_few_apps_body">OptIcon 在这台设备上只能看到很少几个应用，这里没有可显示的。如果这台设备上应用远不止这些，可能是系统没有把应用列表交给 OptIcon：在系统设置里允许「获取应用列表」（MIUI/HyperOS：应用信息 → 权限 → 获取应用列表），然后刷新。</string>
+    <string name="empty_no_apps_body">这台设备上没有可显示的应用</string>
     <string name="preview_title">状态栏预览</string>
     <string name="preview_mode_dark">深色状态栏</string>
     <string name="preview_mode_light">浅色状态栏</string>
@@ -455,4 +454,21 @@
     <string name="hide_builtin_title">隐藏内置订阅源？</string>
     <string name="hide_builtin_body">「%1$s」会从这个列表里隐藏。之后可以在同一分区用「恢复默认」找回来。</string>
     <string name="hide_builtin_btn">隐藏</string>
+    <string name="sync_in_progress_for">正在同步「%1$s」</string>
+    <string name="sync_result_of_other">上次同步的是「%1$s」：%2$s</string>
+    <string name="sync_not_synced_this_run">打开 OptIcon 以来还没有同步过「%1$s」</string>
+    <string name="empty_search_title">没有匹配“%1$s”的应用</string>
+    <string name="empty_search_body">换个关键词，或者清空搜索</string>
+    <string name="empty_search_filter_body">还开着「%1$s」筛选。可以清空搜索，或者查看全部应用</string>
+    <string name="empty_filter_body">换一个筛选条件，或者查看全部应用</string>
+    <string name="empty_filter_modified_title">还没有改过图标</string>
+    <string name="empty_filter_ania_title">没有 ANIP 适配的应用</string>
+    <string name="empty_filter_picp_title">没有 PICP 重绘的应用</string>
+    <string name="empty_filter_adaptive_title">没有自带自适应图标的应用</string>
+    <string name="empty_view_all">查看全部应用</string>
+    <string name="source_format_required_hint">必选，请选一项</string>
+    <string name="source_choose_format">选择格式</string>
+    <string name="cd_view_source">查看与复制</string>
+    <string name="view_source_title">查看与复制</string>
+    <string name="sync_not_started">那一次同步没有发起——点「同步」重试</string>
 </resources>

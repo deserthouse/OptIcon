@@ -320,7 +320,8 @@ for m in re.finditer(r"<node [^>]*>", s):
     b = [int(x) for x in re.findall(r"\d+", (re.search(r'bounds="([^"]*)"', n) or [0, ""])[1])]
     if ('text="%s"' % title) in n:
         ty = (b[1] + b[3]) // 2
-    elif 'content-desc="Sync subscription source"' in n and ty is not None and abs((b[1] + b[3]) // 2 - ty) < 60:
+    # 读屏名带着库名（OI26-11，批 4：「Sync <分区标题>」）；旧包上是不带对象名的「Sync subscription source」
+    elif re.search(r'content-desc="Sync (subscription source|%s)"' % re.escape(title), n) and ty is not None and abs((b[1] + b[3]) // 2 - ty) < 60:
         print((b[0] + b[2]) // 2, (b[1] + b[3]) // 2, ty); break
 PY
 }

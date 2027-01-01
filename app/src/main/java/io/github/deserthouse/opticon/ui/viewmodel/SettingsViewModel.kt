@@ -7,8 +7,14 @@ import androidx.lifecycle.viewModelScope
 import io.github.deserthouse.opticon.engine.IconLibEngine
 import io.github.deserthouse.opticon.engine.PicpEngine
 import io.github.deserthouse.opticon.engine.SubscriptionManager
+import io.github.deserthouse.opticon.ui.session.AniaSyncSettler
+import io.github.deserthouse.opticon.ui.session.PicpSyncSettler
+import io.github.deserthouse.opticon.ui.session.SourceSyncBoards
+import io.github.deserthouse.opticon.ui.session.SyncBoard
 import io.github.deserthouse.opticon.util.PreferenceManager
 import io.github.deserthouse.opticon.util.TraceLogger
+import io.github.deserthouse.opticon.util.sourceDisplayName
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -130,23 +136,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         // （见 LaunchAfterInit.kt——就地执行时，下面写到的几个状态属性还是 null）。
         // Run slow checks off main thread (H2 fix)
         launchAfterInit { recheckStatuses() }
-        // Q2c：构造期文件/MediaStore 读移 IO——订阅计数与强制单色策略位
-        // 异步回填（首页/设置首帧用默认值，毫秒级翻转不可感）
+        // Q2c：构造期文件读移 IO——强制单色策略位异步回填（首帧用默认值，毫秒级翻转不可感）。
+        // 订阅计数不再在这里读（OI26-11）：界面上没有地方显示它，读了也没人用
         launchAfterInit {
             val app = getApplication<Application>()
-            val counts = withContext(Dispatchers.IO) {
-                Triple(
-                    SubscriptionManager.getIconCount(app),
-                    PicpEngine.getIndexedCount(app),
-                    io.github.deserthouse.opticon.engine.SharedIconStore.readColorMode()
-                )
+            val colorMode = withContext(Dispatchers.IO) {
+                io.github.deserthouse.opticon.engine.SharedIconStore.readColorMode()
             }
             // A3（R2-03 同源）：用户已操作（同步/切策略位）时 init 慢读数不回灌旧值
             if (!statusSupersededByUser) {
-                _aniaIconCount.value = counts.first
-                _picpCount.value = counts.second
-                _forceMono.value = counts.third == "force_mono"
-                _forceMonoUnknown.value = counts.third == null
+                _forceMono.value = colorMode == "force_mono"
+                _forceMonoUnknown.value = colorMode == null
             }
             // 自动更新开关两通道对账（修复批：双向，以应用内偏好为事实源）。
             // 此前只处理「偏好开着而文件缺失」；清除应用数据后「偏好关、文件开」
@@ -273,30 +273,16 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val rambleExtraShown: StateFlow<Boolean> = _rambleExtraShown.asStateFlow()
 
     // ━━━ ANIA subscription ━━━
-    private val _aniaSyncStatus = MutableStateFlow<String?>(null)
-    val aniaSyncStatus: StateFlow<String?> = _aniaSyncStatus.asStateFlow()
-    // O-10 (2026-10-03 audit): structured failure bit — the UI must not guess
-    // failure by matching English substrings inside the status text.
-    private val _aniaSyncFailed = MutableStateFlow(false)
-    val aniaSyncFailed: StateFlow<Boolean> = _aniaSyncFailed.asStateFlow()
-    private val _aniaIconCount = MutableStateFlow(0)
-    val aniaIconCount: StateFlow<Int> = _aniaIconCount.asStateFlow()
-    private val _aniaSyncing = MutableStateFlow(false)
-    val aniaSyncing: StateFlow<Boolean> = _aniaSyncing.asStateFlow()
+    // OI26-05（2027-01-01）：同步的进度与结果在进程内的看板上（ui/session/SyncBoard.kt），按发起它的源归属；
+    // 失败与否是结构化字段（O-10），界面不去状态文字里猜。
+    internal val aniaSync: StateFlow<SyncBoard.State> = SourceSyncBoards.ania.state
     private val _aniaSources = MutableStateFlow(PreferenceManager.getAniaSources())
     val aniaSources: StateFlow<List<PreferenceManager.SubscriptionSource>> = _aniaSources.asStateFlow()
     private val _activeAniaSource = MutableStateFlow(PreferenceManager.getActiveAniaSourceId())
     val activeAniaSource: StateFlow<String> = _activeAniaSource.asStateFlow()
 
     // ━━━ PICP subscription ━━━
-    private val _picpSyncStatus = MutableStateFlow<String?>(null)
-    val picpSyncStatus: StateFlow<String?> = _picpSyncStatus.asStateFlow()
-    private val _picpSyncFailed = MutableStateFlow(false)
-    val picpSyncFailed: StateFlow<Boolean> = _picpSyncFailed.asStateFlow()
-    private val _picpCount = MutableStateFlow(0)
-    val picpCount: StateFlow<Int> = _picpCount.asStateFlow()
-    private val _picpSyncing = MutableStateFlow(false)
-    val picpSyncing: StateFlow<Boolean> = _picpSyncing.asStateFlow()
+    internal val picpSync: StateFlow<SyncBoard.State> = SourceSyncBoards.picp.state
     private val _picpSources = MutableStateFlow(PreferenceManager.getPicpSources())
     val picpSources: StateFlow<List<PreferenceManager.SubscriptionSource>> = _picpSources.asStateFlow()
     private val _activePicpSource = MutableStateFlow(PreferenceManager.getActivePicpSourceId())
@@ -441,72 +427,71 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         if (text.args.isEmpty()) ctx.getString(text.resId) else ctx.getString(text.resId, *text.args)
 
     fun syncAnia() {
-        if (_aniaSyncing.value) return
         val ctx = getApplication<Application>().applicationContext
-        _aniaSyncing.value = true
-        _aniaSyncFailed.value = false
-        _aniaSyncStatus.value = ctx.getString(io.github.deserthouse.opticon.R.string.sync_preparing)
-        val sourceUrl = PreferenceManager.getSourceUrl(_activeAniaSource.value)
+        val board = SourceSyncBoards.ania
         val sourceId = _activeAniaSource.value   // 用户点的就是这个源：同步中途按内容改格式时改的才是它
+        val sourceName = sourceNameFor(ctx, PreferenceManager.getAniaSources(), sourceId)
+        val failed = ctx.getString(io.github.deserthouse.opticon.R.string.sync_failed)
+        val preparing = ctx.getString(io.github.deserthouse.opticon.R.string.sync_preparing)
+        val sourceUrl = PreferenceManager.getSourceUrl(sourceId)
         // V3 (batch SYNC): route by the source's declared format, not url prefix
-        val sourceFormat = PreferenceManager.getSourceFormat(_activeAniaSource.value)
+        val sourceFormat = PreferenceManager.getSourceFormat(sourceId)
         // 同步预计会走的格式。收尾时「旧版规则文件要不要导入」用的是同一个判断（X-21）；批 W1 之后同步中途可能
         // 改掉登记的格式，收尾以 SyncResult.usedFormat 为准（见 followUpFormat）
         val routedFormat = SubscriptionManager.resolveFormat(sourceFormat, sourceUrl ?: "")
+        // 走哪一支、要不要刷新订阅列表、状态行由谁给出，都在 AniaSyncSettler（有测试）；这里只把本页的两件事交给它
+        val settler = AniaSyncSettler(
+            board,
+            refreshSources = { refreshSources() },
+            followUp = { r -> finishAniaSync(ctx, routedFormat, r) },
+        )
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                SubscriptionManager.sync(ctx, sourceUrl, sourceFormat,
-                    onProgress = { _aniaSyncFailed.value = false; _aniaSyncStatus.value = it },
-                    onResult = { r ->
-                        // R2-04：回调体异常就地兜底——此前逃逸异常被 NetworkExecutor
-                        // 转译成"网络不可用"（失真）且 _aniaSyncing 恢复延迟
-                        runCatching {
-                        if (r.busy) {
-                            // 已有同步在进行：不是失败，状态行不用错误色
-                            _aniaSyncFailed.value = false
-                            _aniaSyncStatus.value = r.errorMessage
-                                ?: ctx.getString(io.github.deserthouse.opticon.R.string.sync_failed)
-                        } else if (r.success && r.usedFormat != null && r.usedFormat != routedFormat) {
-                            // 批 W1：同步中途按内容改了登记的格式（旧版 JSON → ANIP 资源包）并把同步做完了。
-                            // 列表里的格式要跟着刷新：不刷新的话，同一页上点「编辑订阅源」还显示旧格式，
-                            // 顺手保存就把它写回去了（对抗自查 F-6，2026-12-01）。收尾按实际走的格式
-                            refreshSources()
-                            finishAniaSync(ctx, routedFormat, r)
-                        } else if (r.formatRepaired != null) {
-                            // 批 W1：源的实际格式与登记不符，已经改好。不是失败——提示去另一个列表里同步，
-                            // 列表与选中项跟着刷新（源离开通知图标源列表时选中项已回到内置源）
-                            _aniaSyncFailed.value = false
-                            _aniaSyncStatus.value = r.errorMessage
-                                ?: ctx.getString(io.github.deserthouse.opticon.R.string.sync_failed)
-                            refreshSources()
-                        } else if (!r.success) {
-                            _aniaSyncFailed.value = true
-                            _aniaSyncStatus.value = r.errorMessage
-                                ?: ctx.getString(io.github.deserthouse.opticon.R.string.sync_failed)
-                        } else {
-                            finishAniaSync(ctx, routedFormat, r)
-                        }
-                            _aniaSyncing.value = false
-                        }.onFailure { e ->
-                            TraceLogger.w(TAG, "ania sync callback failed: ${e.message}")
-                            _aniaSyncFailed.value = true
-                            _aniaSyncStatus.value = ctx.getString(io.github.deserthouse.opticon.R.string.sync_failed)
-                            _aniaSyncing.value = false
-                        }
-                    },
-                    sourceId = sourceId
-                )
+            // 归属在发起时定格：之后切换选中项、给源改名，都不改这一次同步是哪个源的（OI26-05）。
+            // 放在协程体里登记：作用域已经取消时协程体不执行，看板上不会留下一次没人跑的「同步中」。
+            // 已有同步在进行（重复点击）返回 null
+            val target = board.begin(sourceId, sourceName, preparing) ?: return@launch
+            try {
+                withContext(Dispatchers.IO) {
+                    try {
+                        SubscriptionManager.sync(ctx, sourceUrl, sourceFormat,
+                            onProgress = { board.progress(target, SyncBoard.Line(it, isError = false)) },
+                            // R2-04：回调体异常就地兜底——此前逃逸异常被 NetworkExecutor
+                            // 转译成"网络不可用"（失真）且同步中的标记恢复延迟
+                            onResult = { r ->
+                                runCatching { settler.settle(target, r, routedFormat, failed) }
+                                    .onFailure { e ->
+                                        TraceLogger.w(TAG, "ania sync callback failed: ${e.message}")
+                                        settler.settleCrashed(target, failed)
+                                    }
+                            },
+                            sourceId = sourceId
+                        )
+                    } catch (t: Throwable) {
+                        // 引擎没兜住的异常：不留着「同步中」。正常的结局已经经 onResult 结算，这里的收尾对不上号、不生效
+                        TraceLogger.w(TAG, "ania sync crashed: $t")
+                        settler.settleCrashed(target, failed)
+                        if (t is CancellationException) throw t
+                    }
+                }
+            } catch (e: CancellationException) {
+                // 页面没了（作用域取消）而上面那段没跑到结算：看板上不留「同步中」，也不把它算成一次同步（记成该源名下的一句说明）。
+                // 结算跑到了的话这里对不上号、不生效
+                board.abandon(target, SyncBoard.Line(ctx.getString(io.github.deserthouse.opticon.R.string.sync_not_started), isError = false))
+                throw e
             }
         }
     }
+
+    /** 源在界面上叫什么（映射在 util.sourceDisplayName）。列表里找不到时退回 id——同步中途被删掉的源仍有个名字可报。 */
+    private fun sourceNameFor(ctx: Context, sources: List<PreferenceManager.SubscriptionSource>, id: String): String =
+        sources.find { it.id == id }?.let { sourceDisplayName(ctx, it) } ?: id
 
     /**
      * 同步成功之后的收尾与状态行（在同步线程上调；调用方兜异常）。
      * 「已是最新」只核实共享目录里的镜像，缺了才补发；有新版本走完整收尾。两处都按同步实际走的格式判断。
      */
-    private fun finishAniaSync(ctx: Context, routedFormat: io.github.deserthouse.opticon.domain.SourceFormat, r: SubscriptionManager.SyncResult) {
+    private fun finishAniaSync(ctx: Context, routedFormat: io.github.deserthouse.opticon.domain.SourceFormat, r: SubscriptionManager.SyncResult): SyncBoard.Line {
         if (!r.wasChanged) {
-            _aniaSyncFailed.value = false
             // 上游没有新版本：快照没动。但共享目录里的镜像不一定还齐（被清掉、上一次收尾
             // 中途被杀、镜像时写失败）——先核实，缺了就补发（盲审 BU-02）。
             // 「…发布到通知栏没有完成——请再同步一次」这条恢复路径靠的就是它。
@@ -516,16 +501,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 TraceLogger.w(TAG, "rule sync follow-up crashed: $t")
                 false
             }
-            _aniaSyncFailed.value = !published
             // 上游没有新版本：文案带上游版本（批 UP-U4）；旧版规则源没有版本可报，用原来的说法
-            _aniaSyncStatus.value = if (published) {
-                ruleSyncStatus(ctx, RuleSyncStatus.upToDate(r.iconCount, r.tag, r.versionTime))
-            } else {
-                ctx.getString(io.github.deserthouse.opticon.R.string.sync_anip_done_incomplete)
-            }
-            return
+            return SyncBoard.Line(
+                if (published) ruleSyncStatus(ctx, RuleSyncStatus.upToDate(r.iconCount, r.tag, r.versionTime))
+                else ctx.getString(io.github.deserthouse.opticon.R.string.sync_anip_done_incomplete),
+                isError = !published
+            )
         }
-        _aniaIconCount.value = r.iconCount
         // 收尾单独兜底（独立复审 D-04）：走到这里规则库已经同步成功，收尾
         // （镜像、撤销清理、版本戳）出异常不能报成「同步失败」。状态行也等收尾
         // 结束再写——此前状态行先说「已同步」，同步指示却还要转好几秒。
@@ -536,12 +518,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             TraceLogger.w(TAG, "rule sync follow-up crashed: $t")
             false
         }
-        _aniaSyncFailed.value = !followUpOk
-        _aniaSyncStatus.value = if (followUpOk) {
-            ruleSyncStatus(ctx, RuleSyncStatus.done(r.iconCount, r.tag, r.versionTime))
-        } else {
-            ctx.getString(io.github.deserthouse.opticon.R.string.sync_anip_done_incomplete)
-        }
+        return SyncBoard.Line(
+            if (followUpOk) ruleSyncStatus(ctx, RuleSyncStatus.done(r.iconCount, r.tag, r.versionTime))
+            else ctx.getString(io.github.deserthouse.opticon.R.string.sync_anip_done_incomplete),
+            isError = !followUpOk
+        )
     }
 
     /**
@@ -608,19 +589,21 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val showPicpSizeConfirm: StateFlow<Boolean> = _showPicpSizeConfirm.asStateFlow()
 
     fun syncPicp() {
-        if (_picpSyncing.value) return
         val ctx = getApplication<Application>().applicationContext
+        val board = SourceSyncBoards.picp
+        val sourceId = _activePicpSource.value
+        if (board.state.value.inFlight != null) return
+        // 同步开始之前的结论说的是当前选中的源：记在它自己名下（OI26-05）
+        val sourceName = sourceNameFor(ctx, PreferenceManager.getPicpSources(), sourceId)
         // 待确认格式的源不能同步（修复批 X-02）：引导用户先编辑该源、选定格式
-        if (PreferenceManager.getSourceFormat(_activePicpSource.value) ==
-            io.github.deserthouse.opticon.domain.SourceFormat.UNSPECIFIED
-        ) {
-            _picpSyncFailed.value = true
-            _picpSyncStatus.value = ctx.getString(io.github.deserthouse.opticon.R.string.sync_format_unspecified)
+        if (PreferenceManager.getSourceFormat(sourceId) == io.github.deserthouse.opticon.domain.SourceFormat.UNSPECIFIED) {
+            board.note(sourceId, sourceName,
+                SyncBoard.Line(ctx.getString(io.github.deserthouse.opticon.R.string.sync_format_unspecified), isError = true))
             return
         }
-        if (PreferenceManager.getSourceUrl(_activePicpSource.value) == null) {
-            _picpSyncFailed.value = false
-            _picpSyncStatus.value = ctx.getString(io.github.deserthouse.opticon.R.string.sync_no_source)
+        if (PreferenceManager.getSourceUrl(sourceId) == null) {
+            board.note(sourceId, sourceName,
+                SyncBoard.Line(ctx.getString(io.github.deserthouse.opticon.R.string.sync_no_source), isError = false))
             return
         }
         if (!PreferenceManager.isPicpSizeConfirmed()) {
@@ -641,71 +624,52 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun startPicpSync() {
-        if (_picpSyncing.value) return
         val ctx = getApplication<Application>().applicationContext
-        val sourceUrl = PreferenceManager.getSourceUrl(_activePicpSource.value)
+        val board = SourceSyncBoards.picp
+        if (board.state.value.inFlight != null) return
+        val sourceId = _activePicpSource.value
+        val sourceUrl = PreferenceManager.getSourceUrl(sourceId)
         if (sourceUrl == null) {
             // 体积确认对话框开着的时候，选中的源被改掉了
-            _picpSyncFailed.value = false
-            _picpSyncStatus.value = ctx.getString(io.github.deserthouse.opticon.R.string.sync_no_source)
+            board.note(sourceId, sourceNameFor(ctx, PreferenceManager.getPicpSources(), sourceId),
+                SyncBoard.Line(ctx.getString(io.github.deserthouse.opticon.R.string.sync_no_source), isError = false))
             return
         }
-        _picpSyncing.value = true
-        _picpSyncFailed.value = false
-        _picpSyncStatus.value = ctx.getString(io.github.deserthouse.opticon.R.string.sync_preparing)
-        // 取消 / 已有同步在进行：不是失败，状态行不用错误色
-        fun settleNeutral(message: String) {
-            _picpSyncFailed.value = false
-            _picpSyncStatus.value = message
-            _picpSyncing.value = false
-        }
+        // 归属在发起时定格（OI26-05）；已有同步在进行时返回 null
+        val target = board.begin(sourceId, sourceNameFor(ctx, PreferenceManager.getPicpSources(), sourceId),
+            ctx.getString(io.github.deserthouse.opticon.R.string.sync_preparing)) ?: return
+        val failed = ctx.getString(io.github.deserthouse.opticon.R.string.sync_failed)
+        // 走哪一支、什么时候算结束，都在 PicpSyncSettler（有测试）；这里只把预取、「已同步」标记、总结那一句交给它
+        val settler = PicpSyncSettler(
+            board,
+            // After index sync, prefetch icons for installed apps
+            prefetch = { onDone ->
+                val installed = ctx.packageManager.getInstalledApplications(0)
+                    .map { it.packageName.toString() }
+                    .filter { it != ctx.packageName }
+                PicpEngine.prefetchForInstalled(ctx, installed, onDone = onDone)
+            },
+            onIndexSynced = { statusSupersededByUser = true },
+            summary = { indexed, downloaded -> ctx.getString(io.github.deserthouse.opticon.R.string.sync_picp_done, indexed, downloaded) },
+        )
         // 回调在引擎的后台线程上执行：回调体异常就地兜底（与规则库同步的回调同一纪律，R2-04）——
         // 不兜的话应用直接崩溃，界面永远停在「同步中」
-        fun settleFailed() {
-            _picpSyncFailed.value = true
-            _picpSyncStatus.value = ctx.getString(io.github.deserthouse.opticon.R.string.sync_failed)
-            _picpSyncing.value = false
-        }
-        PicpEngine.syncIndex(ctx, sourceUrl,
-            onProgress = { _picpSyncFailed.value = false; _picpSyncStatus.value = it },
-            onResult = { end ->
-                runCatching {
-                    when (end) {
-                        is PicpEngine.SyncEnd.Success -> {
-                            statusSupersededByUser = true
-                            _picpSyncFailed.value = false
-                            _picpCount.value = end.count
-                            // After index sync, prefetch icons for installed apps
-                            val installed = ctx.packageManager.getInstalledApplications(0)
-                                .map { it.packageName.toString() }
-                                .filter { it != ctx.packageName }
-                            PicpEngine.prefetchForInstalled(ctx, installed,
-                                onDone = { downloaded ->
-                                    _picpSyncStatus.value = ctx.getString(io.github.deserthouse.opticon.R.string.sync_picp_done, end.count, downloaded)
-                                    _picpSyncing.value = false
-                                }
-                            )
+        try {
+            PicpEngine.syncIndex(ctx, sourceUrl,
+                onProgress = { board.progress(target, SyncBoard.Line(it, isError = false)) },
+                onResult = { end ->
+                    runCatching { settler.settle(target, end, failed) }
+                        .onFailure { e ->
+                            TraceLogger.w(TAG, "picp sync callback failed: ${e.message}")
+                            settler.settleCrashed(target, end, failed)
                         }
-                        is PicpEngine.SyncEnd.Failed -> {
-                            _picpSyncFailed.value = true
-                            _picpSyncStatus.value = end.message
-                            _picpSyncing.value = false
-                        }
-                        // 取消 / 已有同步在进行：不是失败，不以错误色显示（X-18）
-                        is PicpEngine.SyncEnd.Cancelled -> settleNeutral(end.message)
-                        is PicpEngine.SyncEnd.Busy -> settleNeutral(end.message)
-                    }
-                }.onFailure { e ->
-                    TraceLogger.w(TAG, "picp sync callback failed: ${e.message}")
-                    // 同步其实已经成功、只是收尾出错时，不把它说成失败
-                    if (end is PicpEngine.SyncEnd.Success) {
-                        _picpSyncing.value = false
-                    } else {
-                        settleFailed()
-                    }
                 }
-            }
-        )
+            )
+        } catch (t: Throwable) {
+            // 引擎没兜住的异常：不留着「同步中」
+            TraceLogger.w(TAG, "picp sync crashed: $t")
+            settler.settleCrashedBeforeResult(target, failed)
+        }
     }
 
     // ━━━ Source management ━━━
