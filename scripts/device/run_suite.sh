@@ -1408,11 +1408,70 @@ d25_two_x() {  # 2.0 倍字体。中途返回也没关系：字体由调用方�
   leave_discard
 }
 
+# ── d25 的前置（2027-01-01）：给规则库临时放一条样本应用的规则 ──
+# 样本应用（AdHammer）不在任何一份真实规则库里——本机固定样本（d17 同步进来的）与当前上游（cc8c083，2027-01-01 查过）都没有，
+# 规则库来源的预览卡就没有图。旧卡片在没有图时照样画两条图例，「两条图例完整」那条断言从 2026-12-12 起一直是空过的；
+# 批 3 起没有图的卡片写一句原因、不画图例，断言就不成立。所以 d25 自己造条件（做法同 tests/batch3-20270101/b3_p1.sh）：
+# meta.json 多一项 + 一张 PNG（属主与标签照库目录里的文件），场景收尾时还原——中途返回也还原。
+D25_HAD_PNG=0
+d25_seed_sample() {
+  su_ "cat $RULES/meta.json" 2>/dev/null | tr -d '\r' > "$OUT/d25-meta-orig.json"
+  [ -s "$OUT/d25-meta-orig.json" ] || { check "D25 前置：读得到规则库的 meta.json" false; return 1; }
+  check "D25 前置：读得到规则库的 meta.json" true
+  python - "$OUT/d25-meta-orig.json" "$OUT/d25-meta-test.json" "$W_APP_PKG" "$W_APP" <<'PY'
+import io, json, sys
+src, dst, pkg, name = sys.argv[1:5]
+data = json.load(io.open(src, encoding="utf-8"))
+apps = data.get("apps", [])
+if not any(a.get("packageName") == pkg for a in apps):
+    apps.append({"packageName": pkg, "appName": name, "contributorName": "", "isEnabled": True})
+data["apps"] = apps
+io.open(dst, "w", encoding="utf-8").write(json.dumps(data, ensure_ascii=False))
+PY
+  python - "$OUT/d25-rule.png" <<'PY'
+import sys
+from PIL import Image
+img = Image.new("RGBA", (48, 48), (40, 90, 200, 255))
+for x in range(6, 42):
+    img.putpixel((x, 24), (255, 255, 255, 255)); img.putpixel((24, x), (255, 255, 255, 255))
+img.save(sys.argv[1])
+PY
+  { push "$OUT/d25-meta-test.json" /data/local/tmp/d25-meta-test.json && push "$OUT/d25-rule.png" /data/local/tmp/d25-rule.png; } \
+    || { check "D25 前置：假规则的两个文件推进设备" false; return 1; }
+  su_ "cat /data/local/tmp/d25-meta-test.json > $RULES/meta.json" || return 1
+  D25_HAD_PNG=0; su_ "test -e $RULES/$W_APP_PKG.png" && D25_HAD_PNG=1 && su_ "mv $RULES/$W_APP_PKG.png $RULES/$W_APP_PKG.png.d25"
+  local ct; ct=$(label_of "$RULES")
+  su_ "cp /data/local/tmp/d25-rule.png $RULES/$W_APP_PKG.png && chown \$(stat -c %u:%g $RULES) $RULES/$W_APP_PKG.png && chcon $ct $RULES/$W_APP_PKG.png" \
+    || { check "D25 前置：假规则放进规则库" false; return 1; }
+  check "D25 前置：假规则放进规则库（原来有图：$D25_HAD_PNG）" true
+}
+d25_unseed_sample() {  # 还原假规则。中途返回也要走到这里；两次调用是无害的（第二次什么都不剩）
+  if [ -s "$OUT/d25-meta-orig.json" ]; then
+    push "$OUT/d25-meta-orig.json" /data/local/tmp/d25-meta-orig.json && su_ "cat /data/local/tmp/d25-meta-orig.json > $RULES/meta.json"
+    check_eq "D25 收尾：meta.json 与原来逐字节一致" "$(su_ "cat $RULES/meta.json" | tr -d '\r' | sha256sum | cut -c1-64)" "$(tr -d '\r' < "$OUT/d25-meta-orig.json" | sha256sum | cut -c1-64)"
+  fi
+  if [ "$D25_HAD_PNG" = 1 ]; then su_ "mv -f $RULES/$W_APP_PKG.png.d25 $RULES/$W_APP_PKG.png"; else su_ "rm -f $RULES/$W_APP_PKG.png"; fi
+  su_ "rm -f /data/local/tmp/d25-meta-test.json /data/local/tmp/d25-meta-orig.json /data/local/tmp/d25-rule.png"
+  check "D25 收尾：假规则已撤掉" d25_seed_gone
+}
+d25_seed_gone() {
+  if [ "$D25_HAD_PNG" = 1 ]; then not su_ "test -e $RULES/$W_APP_PKG.png.d25"; else not su_ "test -e $RULES/$W_APP_PKG.png"; fi &&
+  not su_ "test -e /data/local/tmp/d25-rule.png -o -e /data/local/tmp/d25-meta-test.json"
+}
+
 d25() {  # 视觉审查修复批（2026-12-12）：开关留在原位、来源行说的与开关一致；模式切换与顶栏按钮不小于 48dp；两条图例完整；
          # 「Adaptive」标签的对比度；顶栏徽章不被截断。默认字体一遍，深色主题下再看一次对比度，最后 2.0 倍字体一遍
+  prefs_inject "$OUT/backup/optcon_prefs.xml"
+  # 规则库在进程启动时载入：先停掉应用，放好假规则再冷启动（见上面「d25 的前置」）；收尾先停应用再撤——不留带着假规则的进程
+  app_stop
+  d25_seed_sample || { d25_unseed_sample; return; }
+  d25_body
+  app_stop
+  d25_unseed_sample
+}
+d25_body() {
   local b0 b b1 lab lab2 night0
   D25_MIN=$(python -c "print(round(48 * $DENSITY))")
-  prefs_inject "$OUT/backup/optcon_prefs.xml"
   app_launch || { check "D25 冷启动应用" false; return; }
   dump
   check "D25 顶栏的徽章是完整的版本号" badge_ok full
