@@ -198,6 +198,9 @@ def make_payloads():
 # 模拟器的全局代理（见 lib.sh 的「本机测试源的网络路径」），从根本上不经过这条路；限速保留着，万一还有请求经代理来取。
 PACE_CHUNK = 8192
 PACE_SLEEP = 0.002
+# /slow.zip 每 2KB 之间的停顿（秒）。默认 0.2：整包 1MB 约七八十秒，够 d7 在中途取消。取证脚本要在同步进行中做好几步界面上的事
+# （每采一次界面树要 9 秒），可以用环境变量 SERVE_SLOW_SLEEP 调长（批 4 的取证用 0.45）
+SLOW_SLEEP = float(os.environ.get("SERVE_SLOW_SLEEP", "0.2"))
 
 
 def send(handler, data):
@@ -244,7 +247,7 @@ class Handler(BaseHTTPRequestHandler):
                 for i in range(0, len(data), 2048):
                     self.wfile.write(data[i:i + 2048])
                     self.wfile.flush()
-                    time.sleep(0.2)
+                    time.sleep(SLOW_SLEEP)
             else:
                 send(self, data)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):

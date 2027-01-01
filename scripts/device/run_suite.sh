@@ -145,7 +145,13 @@ d3() {  # 无法判定的旧源
   as input tap "$sx" "$sy"; sleep 3; shot d3-02-sync-refused
   case "$(status_under "$ty")" in *"no data format chosen"*) check "D3 同步被拒并引导编辑" true;; *) check "D3 同步被拒并引导编辑" false;; esac
   check "D3 被拒时没有弹体积确认" no_node "Sync the full icon library?"
-  tap_row_button "Mystery" "More options"; sleep 1; tap_node "Edit source"; sleep 2; shot_dialog d3-03-edit-unspecified || true
+  # 批 4（OI26-12）：行内的「选择格式」直达编辑对话框；找不到时退回「⋮ → Edit source」。
+  # 用 tap_below 锚在「App Icon Sources」分区里：两个分区的 Mystery 行各有一个同名按钮，按全文找会先取到通知分区那个
+  if tap_below "App Icon Sources" "Choose format"; then check "D3 行内有「选择格式」直达编辑" true
+  else check "D3 行内有「选择格式」直达编辑" false; tap_row_button "Mystery" "More options"; sleep 1; tap_node "Edit source"; fi
+  sleep 2; shot_dialog d3-03-edit-unspecified || true
+  check "D3 行内按钮打开的是编辑对话框" node_xy "Edit Source"
+  check "D3 编辑对话框里写着格式必选" node_xy "Required — pick one"
   check "D3 编辑对话框不预选任何格式" python "$DIR/radios.py" "$OUT/_ui.xml" "$DENSITY" _none_checked
   tap_node "PICP zipball"; sleep 1; tap_node "Save"; sleep 3
   check_eq "D3 选定格式后才能保存，且已保存" "$(prefs_cat | prefs_get custom_sub_sources | json_field format)" PICP_ZIPBALL
@@ -414,8 +420,20 @@ d8() {  # 视觉项的采集与几何断言（2.0 倍字体、贴底软键盘、
     grep -q 'text="PICP zipball"' "$OUT/_ui.xml" && { seen=1; break; }
   done
   [ "$k" = 1 ] || note "D8 滚到底用的滑动次数" "$k 次${seen:+（见到底）}"
+  # 一下滑过了头（惯性把第一项的标题顶出上沿）就小步找回：第一项出屏往回滚，回多了第三项出屏再往下一点。
+  # 三项的标题加描述合计约 840px，比键盘上方的可视区（约 950px）矮——放得下，只是位置要对（2027-01-02 批 4 整跑第 2 轮：
+  # 一下滑了约 800px，「ANIP bundle」出屏，断言挂在这里；检查原先只认那一下的结果）。步子 400px / 400ms，最多六个来回。
+  local back n
+  for back in 1 2 3 4 5 6; do
+    n=$(grep -o 'text="PICP zipball"\|text="Legacy JSON"\|text="ANIP bundle"' "$OUT/_ui.xml" | wc -l)
+    [ "$n" -eq 3 ] && break
+    if grep -q 'text="ANIP bundle"' "$OUT/_ui.xml"; then as input swipe 540 1200 540 800 400
+    else as input swipe 540 700 540 1100 400; fi
+    sleep 1.5; dump
+  done
+  [ "$back" = 1 ] || note "D8 滑过头之后找回用的滑动次数" "$back 次（最后数到 $n 项）"
   shot_dialog d8-02b-add-2x-scrolled || true
-  check "D8 2.0 倍字体滚动后三个格式选项仍都可见" test "$(grep -o 'text="PICP zipball"\|text="Legacy JSON"\|text="ANIP bundle"' "$OUT/_ui.xml" | wc -l)" -eq 3
+  check "D8 2.0 倍字体滚动后三个格式选项仍都可见" test "$n" -eq 3
   check "D8 2.0 倍字体下滚动后的行高都不低于 48dp" python "$DIR/radios.py" "$OUT/_ui.xml" "$DENSITY" _min_48
   check "D8 2.0 倍字体下选项之间的空隙明显大于一项内部的空隙" python "$DIR/radios.py" "$OUT/_ui.xml" "$DENSITY" _grouped
   check "D8 键盘弹出、内容滚动之后按钮仍在键盘上方" buttons_above_ime "${top:-0}"
@@ -1330,6 +1348,9 @@ d24() {  # 源列表的行（批 W8）：内置源不再常驻描述与项目地
   tap_row_button "$anip" "More options" || { check "D24 打开内置源的菜单" false; return; }
   sleep 2; shot_dialog d24-02-builtin-menu || true
   check "D24 内置源的菜单里有「Project page」" node_xy "Project page"
+  # 批 4（OI26-12）：内置源的菜单项叫「View & copy」，不再是「Edit source」（界面树里 & 写作 &amp;，find.py 按原样比）
+  check "D24 内置源的菜单里是「View & copy」" node_xy "View &amp; copy"
+  check "D24 内置源的菜单里没有「Edit source」" no_node "Edit source"
   as input keyevent KEYCODE_BACK; sleep 2     # 收起菜单；不去打开浏览器
   goto_picp >/dev/null || { check "D24 进入应用图标源分区" false; return; }
   check "D24 内置应用图标源的行上没有项目地址" not ui_text '.*github\.com/pzcn.*'

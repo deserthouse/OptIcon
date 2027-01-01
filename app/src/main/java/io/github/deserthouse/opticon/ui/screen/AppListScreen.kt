@@ -40,9 +40,11 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -107,6 +109,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.graphics.shapes.Morph
 import io.github.deserthouse.opticon.R
 import io.github.deserthouse.opticon.ui.component.ModernAppCard
+import io.github.deserthouse.opticon.ui.session.EmptyKind
+import io.github.deserthouse.opticon.ui.session.emptyFilterTitleRes
+import io.github.deserthouse.opticon.ui.session.emptyKind
 import io.github.deserthouse.opticon.ui.state.AppGroup
 import io.github.deserthouse.opticon.ui.state.FilterMode
 import io.github.deserthouse.opticon.ui.viewmodel.AppListViewModel
@@ -152,10 +157,10 @@ fun AppListScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
-    // Compact pinned title bar (serif wordmark + version badge). The slogan
-    // lives INSIDE the scrolling content (below the hero card) so it hides
-    // itself while browsing. The search bar + chips sit under the title bar
-    // and auto-hide on scroll down / pop back on ANY pull-up.
+    // Compact pinned title bar (serif wordmark + version badge). The status card
+    // lives INSIDE the scrolling content so it hides itself while browsing. The
+    // search bar + chips sit under the title bar and auto-hide on scroll down /
+    // pop back on ANY pull-up.
     val scrollUp by listState.isScrollingUp()
     // ME-07：搜索聚焦或有词时，搜索入口保持稳定——不随滚动方向收起。
     var searchActive by remember { mutableStateOf(false) }
@@ -316,28 +321,15 @@ fun AppListScreen(
                       item(key = "hero") {
                           if (searchActive || state.searchQuery.isNotEmpty()) {
                               // C2: while searching, results belong on the first
-                              // screen — the dashboard (hero/slogan/stats) hides.
+                              // screen — the dashboard (hero/stats) hides.
                           } else Column {
                               HeroStatusCard(
                                   active = state.lsposedActive,
                                   modifiedCount = state.apps.count { it.isUserModified },
                                   onClick = onNavigateToSettings
                               )
-                              // D02（RB-4）：标语仅检查/异常态保留（异常才强调）；
-                              // 正常运行时让找应用成为主任务
-                              if (state.lsposedActive != true) {
-                                  Text(
-                                      text = stringResource(R.string.about_slogan),
-                                      style = MaterialTheme.typography.labelLarge.copy(
-                                          fontFamily = FontFamily.Serif,
-                                          fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
-                                      ),
-                                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                      maxLines = 1,
-                                      overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                      modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
-                                  )
-                              }
+                              // 模块未激活时原来在卡片下面还有一句口号：用户 2026-12-21 批了删（审查 OI26-10）——
+                              // 状态卡已经说明了情况，口号不帮用户做下一步
                           }
                       }
                       if (state.isScanning) {
@@ -350,13 +342,14 @@ fun AppListScreen(
                       }
                       if (showEmpty) {
                           item(key = "empty") {
+                              // OI26-10：空态分清是搜索没匹配、筛选筛空了，还是能看到的应用本来就少
                               EmptyState(
+                                  kind = emptyKind(state.searchQuery, state.filterMode, isVisibilityBlockedHeuristic(state.installedCount)),
                                   searchQuery = state.searchQuery,
-                                  // Q17：0 也可能是可见性完全阻断（而非真空空如也）——
-                                  // 启发式来源=HyperOS 可见性修复遗产（q=1..2 时
-                                  // system 可见数骤减），不得回退该修复
-                                  visibilityBlocked = isVisibilityBlockedHeuristic(state.installedCount),
+                                  filter = state.filterMode,
                                   onClearSearch = { viewModel.setSearchQuery("") },
+                                  // 只收起筛选，不动输入词——两个条件各有各上的重置入口
+                                  onViewAll = { viewModel.setFilterMode(FilterMode.ALL) },
                                   modifier = Modifier.fillParentMaxWidth()
                               )
                           }
@@ -734,16 +727,46 @@ internal fun shortBadgeText(versionName: String): String {
 }
 
 /** Q17（补课）：可见性阻断启发式（HyperOS 可见性修复遗产）——
- *  0..2 视为疑似阻断（0=完全阻断），≥3 视为正常。改判据必须同步更新注释与 HyperOS 案例。 */
+ *  0..2 视为疑似阻断（0=完全阻断），≥3 视为正常。改判据必须同步更新注释与 HyperOS 案例。
+ *  OI26-10 之后它只决定空态走「能看到的应用很少」这一支（给排查建议），不再把话说成已确认的拦截。 */
 internal fun isVisibilityBlockedHeuristic(installedCount: Int): Boolean = installedCount in 0..2
 
+/** 首页空态（OI26-10，2027-01-01）：按 [EmptyKind] 说清是哪一种空，并给各自的重置入口——
+ *  搜索没匹配给「清空搜索」，筛选筛空了给「查看全部应用」，两个条件都有时两个入口都在。
+ *  「清空搜索」不动筛选，「查看全部应用」不动输入词（清空输入不暗改筛选）。 */
 @Composable
 private fun EmptyState(
+    kind: EmptyKind,
     searchQuery: String,
-    visibilityBlocked: Boolean = false,
-    onClearSearch: (() -> Unit)? = null,
+    filter: FilterMode,
+    onClearSearch: () -> Unit,
+    onViewAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val searching = kind == EmptyKind.SEARCH || kind == EmptyKind.SEARCH_AND_FILTER
+    val filtering = kind == EmptyKind.FILTER || kind == EmptyKind.SEARCH_AND_FILTER
+    val titleRes = when (kind) {
+        EmptyKind.SEARCH, EmptyKind.SEARCH_AND_FILTER -> R.string.empty_search_title
+        EmptyKind.FILTER -> emptyFilterTitleRes(filter)
+        EmptyKind.FEW_APPS -> R.string.empty_few_apps_title
+        EmptyKind.NO_APPS -> R.string.empty_no_apps_title
+    }
+    val bodyRes = when (kind) {
+        EmptyKind.SEARCH -> R.string.empty_search_body
+        EmptyKind.SEARCH_AND_FILTER -> R.string.empty_search_filter_body
+        EmptyKind.FILTER -> R.string.empty_filter_body
+        EmptyKind.FEW_APPS -> R.string.empty_few_apps_body
+        EmptyKind.NO_APPS -> R.string.empty_no_apps_body
+    }
+    val filterLabel = stringResource(
+        when (filter) {
+            FilterMode.ALL -> R.string.filter_all
+            FilterMode.MODIFIED -> R.string.filter_modified
+            FilterMode.ANIA_ADAPTED -> R.string.filter_ania
+            FilterMode.PICP_ADAPTED -> R.string.filter_picp
+            FilterMode.HAS_ADAPTIVE -> R.string.filter_adaptive
+        }
+    )
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -756,7 +779,11 @@ private fun EmptyState(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    Icons.Rounded.Search,
+                    when {
+                        searching -> Icons.Rounded.Search
+                        filtering -> Icons.Rounded.FilterList
+                        else -> Icons.Rounded.Apps
+                    },
                     null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(40.dp)
@@ -765,26 +792,41 @@ private fun EmptyState(
         }
         Spacer(Modifier.height(20.dp))
         Text(
-            text = stringResource(if (visibilityBlocked) R.string.empty_visibility_title else R.string.empty_no_apps_title),
+            text = if (searching) stringResource(titleRes, searchQuery) else stringResource(titleRes),
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = stringResource(if (visibilityBlocked) R.string.empty_visibility_body else R.string.empty_no_apps_body),
+            // 带筛选条件名的那一句只有「搜索 + 筛选」用得到；「筛选筛空」的标题已经点名了筛选条件
+            text = if (kind == EmptyKind.SEARCH_AND_FILTER) stringResource(bodyRes, filterLabel)
+            else stringResource(bodyRes),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center
         )
         // D02（RB-4）：搜索无结果给就地重置——不再只有通用说明
-        if (!searchQuery.isBlank() && onClearSearch != null) {
+        if (searching) {
             Spacer(Modifier.height(10.dp))
             androidx.compose.material3.TextButton(
-                onClick = { onClearSearch.invoke() },
+                onClick = onClearSearch,
                 shape = OptShapes.medium
             ) {
                 Text(
                     stringResource(R.string.search_clear_button),
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
+        if (filtering) {
+            Spacer(Modifier.height(10.dp))
+            androidx.compose.material3.TextButton(
+                onClick = onViewAll,
+                shape = OptShapes.medium
+            ) {
+                Text(
+                    stringResource(R.string.empty_view_all),
                     style = MaterialTheme.typography.labelLarge
                 )
             }

@@ -4,7 +4,11 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +33,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -56,16 +61,21 @@ import androidx.compose.ui.window.DialogProperties
 import io.github.deserthouse.opticon.BuildConfig
 import io.github.deserthouse.opticon.R
 import io.github.deserthouse.opticon.domain.SourceFormat
+import io.github.deserthouse.opticon.ui.session.SyncBoard
 import io.github.deserthouse.opticon.ui.theme.OptShapes
 import io.github.deserthouse.opticon.util.PreferenceManager
 import io.github.deserthouse.opticon.util.SourceUrl
+import io.github.deserthouse.opticon.util.sourceDisplayName
 
 /** 订阅源管理与致谢组件（Q20 拆分自 SettingsScreen.kt）。 */
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SourceFormatPicker(
     selected: SourceFormat?,
     enabled: Boolean = true,
+    // OI26-12：没选格式时保存/添加不可用，原因写在格式这一组的标题旁边
+    showRequiredHint: Boolean = false,
     onSelect: (SourceFormat) -> Unit
 ) {
     val options = listOf(
@@ -86,11 +96,28 @@ internal fun SourceFormatPicker(
         )
     )
     Column {
-        Text(
-            stringResource(R.string.source_format_label),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        // 标题在左、「必选」提示在右，放得下就同一行；放不下时提示整体换到下一行（FlowRow）。
+        // 不能让标题去分剩余宽度：2.0 倍字体下提示占掉大半行，标题被挤成一条窄柱、单词拆成「Da / ta / for / ma / t」，
+        // 下面的选项全被顶出屏幕（2027-01-02 套件 d8 抓到；取证在 2.0 倍字体下截的是选了格式之后的样子，没看到）
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            itemVerticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                stringResource(R.string.source_format_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (showRequiredHint && selected == null) {
+                Text(
+                    stringResource(R.string.source_format_required_hint),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
         options.forEach { (format, label, desc) ->
             val selectedHere = selected == format
             // 修复批（X-11 / X-20）：圆圈中心对齐标题**首行**，不随描述占几行而漂移——
@@ -195,6 +222,8 @@ internal fun AddSourceDialog(onDismiss: () -> Unit, onConfirm: (String, String, 
         properties = SourceDialogProperties,
         title = { Text(stringResource(R.string.add_source_title)) },
         text = {
+            // OI26-12（2027-01-01）：必选的格式排在可选的描述前面——原先描述夹在中间，滚动前只看得到一部分单选项，
+            // 「添加」灰着却看不出还差什么
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = name, onValueChange = { name = it },
@@ -213,14 +242,14 @@ internal fun AddSourceDialog(onDismiss: () -> Unit, onConfirm: (String, String, 
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
+                SourceFormatPicker(selected = format, showRequiredHint = true) { format = it }
+                Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = desc, onValueChange = { desc = it },
                     label = { Text(stringResource(R.string.source_description_label)) },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(Modifier.height(8.dp))
-                SourceFormatPicker(selected = format) { format = it }
             }
         },
         confirmButton = {
@@ -261,7 +290,7 @@ internal fun EditSourceDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.safeDrawingPadding(),
         properties = SourceDialogProperties,
-        title = { Text(stringResource(R.string.edit_source_title)) },
+        title = { Text(stringResource(if (isBuiltin) R.string.view_source_title else R.string.edit_source_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 // OI-14: builtin sources silently dropped edits before — the
@@ -293,19 +322,21 @@ internal fun EditSourceDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
+                // V3: format stays editable on custom sources (readonly for builtins).
+                // 必选的排在可选的描述前面（OI26-12）
+                SourceFormatPicker(
+                    selected = format,
+                    enabled = !isBuiltin,
+                    showRequiredHint = !isBuiltin,
+                    onSelect = { format = it }
+                )
+                Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = desc, onValueChange = { desc = it },
                     label = { Text(stringResource(R.string.source_description_label)) },
                     maxLines = 3,
                     readOnly = isBuiltin,
                     modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(8.dp))
-                // V3: format stays editable on custom sources (readonly for builtins).
-                SourceFormatPicker(
-                    selected = format,
-                    enabled = !isBuiltin,
-                    onSelect = { format = it }
                 )
             }
         },
@@ -360,13 +391,8 @@ internal fun CreditEntry(project: String, description: String, url: String) {
 }
 
 @Composable
-internal fun getSourceDisplayName(source: PreferenceManager.SubscriptionSource): String {
-    return when (source.id) {
-        "ania_raw" -> stringResource(R.string.source_ania_raw)
-        "picp_github" -> stringResource(R.string.source_picp_github)
-        else -> source.name
-    }
-}
+internal fun getSourceDisplayName(source: PreferenceManager.SubscriptionSource): String =
+    sourceDisplayName(LocalContext.current, source)
 
 @Composable
 internal fun getSourceDescription(source: PreferenceManager.SubscriptionSource): String? {
@@ -382,10 +408,8 @@ internal fun SourceSection(
     title: String,
     sources: List<PreferenceManager.SubscriptionSource>,
     activeId: String,
-    iconCount: Int,
-    syncing: Boolean,
-    status: String?,
-    statusIsError: Boolean = false,
+    // OI26-05（2027-01-01）：进度与结果按发起同步的源归属，SyncBoard.view 已按规则算好
+    sync: SyncBoard.View,
     onSelect: (String) -> Unit,
     onSync: () -> Unit,
     onAddSource: () -> Unit = {},
@@ -402,7 +426,7 @@ internal fun SourceSection(
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-            if (syncing) {
+            if (sync.syncing) {
                 // V4 (batch SYNC): cancel affordance during a long sync (PICP
                 // downloads hundreds of MB). Same 48dp footprint discipline.
                 if (onCancelSync != null) {
@@ -415,12 +439,47 @@ internal fun SourceSection(
                 Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 }
-            } else IconButton(onClick = onSync) { Icon(Icons.Rounded.Sync, stringResource(R.string.cd_sync), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary) }
+            } else IconButton(onClick = onSync) {
+                // OI26-11：两个分区都是「同步」图标，读屏名带上库名才分得清是哪一个
+                Icon(Icons.Rounded.Sync, stringResource(R.string.cd_sync_named, title), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+            }
         }
-        status?.let {
+        // 这一次不是为当前选中的源发起的：先写明正在同步谁，下面的进度才是它的。
+        // 审查 OI26-05 要的是「正在同步 A」加一条带进度的横条：引擎只报文字进度、给不出比例，横条用不确定式，
+        // 把这一次同步与当前选中的源分开（审查员指出只写了文字、横条静默省了）
+        sync.inProgressName?.let {
             Text(
-                it, style = MaterialTheme.typography.labelSmall,
-                color = if (statusIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                stringResource(R.string.sync_in_progress_for, it),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            LinearWavyProgressIndicator(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+        }
+        sync.line?.let {
+            Text(
+                it.text, style = MaterialTheme.typography.labelSmall,
+                color = if (it.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
+        // 当前选中的源本次还没有自己的结果：别的源的结果带着名字给出，并说明这一个还没同步过
+        sync.otherResult?.let {
+            Text(
+                stringResource(R.string.sync_result_of_other, it.sourceName, it.line.text),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (it.line.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
+        if (sync.notSynced) {
+            val activeName = sources.find { it.id == activeId }?.let { getSourceDisplayName(it) } ?: activeId
+            Text(
+                stringResource(R.string.sync_not_synced_this_run, activeName),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
         }
@@ -452,8 +511,9 @@ internal fun SourceSection(
                                     onClick = { rowMenuOpen = false; runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, builtinLink.toUri())) } }
                                 )
                             }
+                            // OI26-12：内置源的对话框字段只读、只能「复制为自定义源」，菜单项照实叫「查看与复制」
                             DropdownMenuItem(
-                                text = { Text(stringResource(R.string.cd_edit_source)) },
+                                text = { Text(stringResource(if (builtin) R.string.cd_view_source else R.string.cd_edit_source)) },
                                 onClick = { rowMenuOpen = false; onEditSource(source) }
                             )
                             DropdownMenuItem(
@@ -481,6 +541,15 @@ internal fun SourceSection(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.error
                             )
+                            // OI26-12：从提示直接进到能选格式的地方，不用再去找「⋮ → 编辑订阅源」
+                            TextButton(
+                                onClick = { onEditSource(source) },
+                                shape = OptShapes.small,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text(stringResource(R.string.source_choose_format), style = MaterialTheme.typography.labelLarge)
+                            }
                         }
                         if (descText.isNotBlank()) Text(descText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (linkUrl != null) {

@@ -162,7 +162,7 @@
     <!-- 修复批 X-22：进程级同步互斥，第二次发起得到的口径 -->
     <string name="sync_busy">A sync is already in progress — wait for it to finish</string>
     <!-- 修复批 X-02：待确认格式的源不能同步，引导用户去编辑 -->
-    <string name="sync_format_unspecified">This source has no data format chosen yet — edit the source and pick its format before syncing</string>
+    <string name="sync_format_unspecified">This source has no data format chosen yet — tap “Choose format” on its row</string>
     <string name="picp_fail_invalid">PICP archive invalid: %1$s</string>
     <string name="picp_fail_generic">PICP sync failed: %1$s</string>
     <!-- batch SYNC V1/V4: atomic-update failure surfaces (live library kept in every case) -->
@@ -257,7 +257,7 @@
     <string name="delete_source_body">Remove \"%1$s\" from your sources? This cannot be undone.</string>
     <string name="delete_btn">Delete</string>
     <string name="na_label">N/A</string>
-    <string name="cd_sync">Sync subscription source</string>
+    <string name="cd_sync_named">Sync %1$s</string>
     <string name="cd_edit_source">Edit source</string>
     <string name="cd_more_options">More options</string>
     <string name="source_project_page">Project page</string>
@@ -341,7 +341,7 @@
     <string name="source_format_picp">PICP zipball</string>
     <string name="source_format_picp_desc">Perfect Icons full-library archive</string>
     <!-- 修复批 X-02：待确认格式的自定义源——两个列表都显示，带提示等用户选定 -->
-    <string name="source_format_unspecified_hint">Data format not chosen yet — edit this source and pick its format before syncing</string>
+    <string name="source_format_unspecified_hint">Data format not chosen yet</string>
     <string name="cd_cancel_sync">Cancel sync</string>
     <!-- 修复批 X-09：首次同步应用图标库前的体积确认，只弹一次（替代原先被进度回调立刻覆盖的状态行提示） -->
     <string name="picp_size_confirm_title">Sync the full icon library?</string>
@@ -364,11 +364,10 @@
     <string name="status_checking">Checking…</string>
     <string name="hero_checking_subtitle">Talking to the hook, one moment…</string>
     <string name="root_status_checking">Checking su access…</string>
-    <string name="about_slogan">— Make every notification icon native.</string>
     <string name="empty_no_apps_title">No apps found</string>
-    <string name="empty_visibility_title">App list is blocked</string>
-    <string name="empty_visibility_body">The system only exposed a handful of apps. In system settings, allow OptIcon to "get the app list" (MIUI/HyperOS: App info → Permissions → Get app list), then refresh.</string>
-    <string name="empty_no_apps_body">Try a different keyword or filter</string>
+    <string name="empty_few_apps_title">Only a few apps are visible</string>
+    <string name="empty_few_apps_body">OptIcon can only see a handful of apps on this device, and there are none to show here. If this device has many more, the system may be hiding the app list from OptIcon: allow “Get app list” in system settings (MIUI/HyperOS: App info → Permissions → Get app list), then refresh.</string>
+    <string name="empty_no_apps_body">There are no apps to show on this device</string>
     <string name="preview_title">Status Bar Preview</string>
     <string name="preview_mode_dark">Dark status bar</string>
     <string name="preview_mode_light">Light status bar</string>
@@ -458,4 +457,21 @@
     <string name="hide_builtin_title">Hide built-in source?</string>
     <string name="hide_builtin_body">%1$s will be hidden from this list. You can bring it back with “Restore Default” in the same section.</string>
     <string name="hide_builtin_btn">Hide</string>
+    <string name="sync_in_progress_for">Syncing “%1$s”</string>
+    <string name="sync_result_of_other">Last sync was “%1$s”: %2$s</string>
+    <string name="sync_not_synced_this_run">“%1$s” hasn’t been synced since OptIcon was opened</string>
+    <string name="empty_search_title">No apps match “%1$s”</string>
+    <string name="empty_search_body">Try another keyword, or clear the search</string>
+    <string name="empty_search_filter_body">The “%1$s” filter is on. Clear the search or view all apps</string>
+    <string name="empty_filter_body">Try another filter, or view all apps</string>
+    <string name="empty_filter_modified_title">No customized icons yet</string>
+    <string name="empty_filter_ania_title">No apps adapted by ANIP</string>
+    <string name="empty_filter_picp_title">No apps redrawn by PICP</string>
+    <string name="empty_filter_adaptive_title">No apps with their own adaptive icons</string>
+    <string name="empty_view_all">View all apps</string>
+    <string name="source_format_required_hint">Required — pick one</string>
+    <string name="source_choose_format">Choose format</string>
+    <string name="cd_view_source">View &amp; copy</string>
+    <string name="view_source_title">View &amp; copy</string>
+    <string name="sync_not_started">That sync was not started — tap sync to try again</string>
 </resources>
