@@ -776,12 +776,26 @@ d15() {  # 内置应用图标源（完美图标补全计划）从同步入口做
   # 导航不成功就停：往下「等同步成功」会空等到超时，超时之后的检查会凭空通过
   read -r sx sy ty <<< "$(goto_picp)"
   [ -n "${sx:-}" ] || { check "D15 进入应用图标源分区" false; return; }
-  clear_logs
-  as input tap "$sx" "$sy"
-  # 上限 30 分钟。成功的状态行是「Icon library synced: N icons, M of your apps covered」（批 W U15 换了说法）；进度文案里没有 synced 这个词。
-  # 词表里原有一个「Fetch failed」——那是详情页图标库那一句旧文案（批 3 删了），设置页的状态行从来不说这句，是个死分支，一并去掉
-  local st; st=$(wait_status "$ty" "Icon library synced|PICP sync failed|Failed to download PICP|previous library kept|exceeds the size limit" 1800)
-  note "D15 内置应用图标源同步的状态行" "$st"
+  # 上限 30 分钟（每次尝试）。成功的状态行是「Icon library synced: N icons, M of your apps covered」（批 W U15 换了说法）；进度文案里没有 synced 这个词。
+  # 词表里原有一个「Fetch failed」——那是详情页图标库那一句旧文案（批 3 删了），设置页的状态行从来不说这句，是个死分支，一并去掉。
+  # 「Failed to download PICP」是环境性的结局——上游或模拟器的代理通道把整库连接切了（2027-01-01 第 3 轮整跑里两次都在 80 秒处
+  # 断流；同一个包、同一台实例十分钟后单跑 108 秒就下完，宿主机经同一个代理 22 秒下完）。只对它重试：隔 20 秒、最多三次、每次记进报告；
+  # 别的结局（体积超限、同步失败、保住了上一份）不重试，与 d5 的起点对齐同一口径
+  local st attempt
+  for attempt in 1 2 3; do
+    if [ "$attempt" -gt 1 ]; then
+      read -r sx sy ty <<< "$(goto_picp)"
+      [ -n "${sx:-}" ] || { check "D15 再次进入应用图标源分区" false; return; }
+    fi
+    clear_logs
+    as input tap "$sx" "$sy"
+    st=$(wait_status "$ty" "Icon library synced|PICP sync failed|Failed to download PICP|previous library kept|exceeds the size limit" 1800)
+    note "D15 内置应用图标源同步的状态行" "$st（第 $attempt 次尝试）"
+    case "$st" in *"Failed to download PICP"*) ;; *) break;; esac
+    [ "$attempt" -lt 3 ] || break
+    note "D15 第 $attempt 次尝试「下载失败」（上游或代理通道），20 秒后重试" "$(hook_logs | grep -m1 'OptIcon/Net' | sed 's/^.*OptIcon\/Net: //' | cut -c1-160)"
+    sleep 20
+  done
   shot d15-01-after
   local pkgs icons
   pkgs=$(printf '%s' "$st" | sed -n 's/.*Icon library synced: \([0-9][0-9]*\) icons,.*/\1/p')
