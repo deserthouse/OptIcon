@@ -88,7 +88,25 @@ no_node() { not node_xy "$1"; }
 # 模拟器网络）；期间先去掉全局代理，否则请求仍会被送进代理。这些场景不需要外网；收尾时把代理写回原值。
 LOCAL_NET_ON=0
 LOCAL_PROXY0=""
-ensure_reverse() { adb -s "$S" reverse "tcp:$PORT" "tcp:$PORT" >/dev/null 2>&1 && adb -s "$S" reverse --list 2>/dev/null | tr -d '\r' | grep -q "tcp:$PORT"; }
+# 上游流量的隧道（2027-01-02 起套件默认开）：模拟器的虚拟路由开机一段时间后不再为新建的 TCP 连接建宿主侧套接字
+# （批 3、批 4 各两次实证，都是「还原到真实上游」先挂；宿主机上 curl 走同一个代理是通的，冷启即愈）。准备阶段把虚拟机里的
+# 全局代理指到 127.0.0.1:$PROXY_TUNNEL_PORT，由 adb reverse 转到宿主机的同一个端口——adb 自己的通道不经过虚拟路由。
+# 设备重启会清掉反向转发：每个场景之前、d6b 开机之后都补一次（ensure_reverse 两份转发一起管）。SUITE_PROXY_TUNNEL=0 关掉。
+PROXY_TUNNEL_PORT=""
+ensure_reverse() {   # 两份反向转发都在：本机源的 tcp:$PORT，以及上游隧道的 tcp:$PROXY_TUNNEL_PORT（启用时）
+  adb -s "$S" reverse "tcp:$PORT" "tcp:$PORT" >/dev/null 2>&1 && adb -s "$S" reverse --list 2>/dev/null | tr -d '\r' | grep -q "tcp:$PORT" || return 1
+  if [ -n "${PROXY_TUNNEL_PORT:-}" ]; then
+    adb -s "$S" reverse "tcp:$PROXY_TUNNEL_PORT" "tcp:$PROXY_TUNNEL_PORT" >/dev/null 2>&1 && adb -s "$S" reverse --list 2>/dev/null | tr -d '\r' | grep -q "tcp:$PROXY_TUNNEL_PORT" || return 1
+  fi
+  return 0
+}
+tunnel_ok() {       # 从虚拟机里经隧道向宿主机的代理发一个 CONNECT，要回 200（toybox 的 nc 读要靠 -W，标准输入还得撑住几秒）
+  local r
+  r=$(as "(printf 'CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n'; sleep 3) | nc -W 3 127.0.0.1 $PROXY_TUNNEL_PORT 2>/dev/null | head -c 40" 2>/dev/null | tr -d '\r')
+  case "$r" in *"200 Connection established"*) return 0;; esac
+  log "隧道的探测没有应答：『$r』"
+  return 1
+}
 local_net_on() {   # 进入「本机源直连」：反向转发 + 去掉全局代理（原值记在 LOCAL_PROXY0）。已经在里面就什么都不做
   [ "$LOCAL_NET_ON" = "1" ] && return 0
   ensure_reverse || { log "adb reverse 没设上（tcp:$PORT）"; return 1; }

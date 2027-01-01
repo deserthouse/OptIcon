@@ -35,7 +35,7 @@ mkdir -p "$OUT/backup"
 source "$ROOT/scripts/device/lib.sh"
 
 SERVER_PID=""; PIN_SET=0; PICP_HASH0=""; RESTORE_FAILED=0
-SYSUI_PID0=""; FONT0=""; NIGHT0=""; ACCEL0=""; IME0=""; COOLDOWN0=""; NOTIF_GRANTED0=""; PROXY0=""; MASTER0=""
+SYSUI_PID0=""; FONT0=""; NIGHT0=""; ACCEL0=""; IME0=""; COOLDOWN0=""; NOTIF_GRANTED0=""; PROXY0=""; PROXY_ORIGIN0=""; PROXY_TUNNEL_PORT=""; MASTER0=""
 HAD_MIRROR_PLAIN=0; HAD_MIRROR_CUSTOM=0
 
 # ── 导航 ──
@@ -330,6 +330,7 @@ d6b() {  # 锁屏密码变体：重启后解锁前不工作、解锁后自行恢
   # 那一轮 d6b 的前提检查全是空过的，真正的卡点在后面的「留现场」。整跑要带窗口启动。
   if [ "$(as getprop sys.boot_completed | tr -d '\r')" = "1" ]; then
     check "D6b 重启后开机完成" true
+    ensure_reverse >/dev/null 2>&1 || log "重启之后反向转发没补上（tcp:$PORT${PROXY_TUNNEL_PORT:+ / tcp:$PROXY_TUNNEL_PORT}）"   # 重启会清掉它们
   else
     device_diag "d6b-boot"
     check "D6b 重启后开机完成（200 秒内）" false
@@ -1588,7 +1589,20 @@ setup() {
   ACCEL0=$(as settings get system accelerometer_rotation | tr -d '\r'); IME0=$(as settings get secure show_ime_with_hard_keyboard | tr -d '\r')
   COOLDOWN0=$(as settings get global notification_cooldown_enabled | tr -d '\r')
   NOTIF_GRANTED0=$(as dumpsys package "$PKG" | tr -d '\r' | grep -c "POST_NOTIFICATIONS: granted=true")
-  PROXY0=$(as settings get global http_proxy | tr -d '\r')   # 本机源直连 / d13 都会临时去掉代理，还原时按这个写回
+  PROXY0=$(as settings get global http_proxy | tr -d '\r')   # 本机源直连 / d13 都会临时去掉代理（d13 还会把它改写成当时的值）
+  PROXY_ORIGIN0="$PROXY0"   # 开跑前的原值，场景不碰它；还原时按它写回
+  # 上游流量改走 adb 反向转发的隧道（见 lib.sh 的「上游流量的隧道」）：代理的端口取模拟器原来那个全局代理的端口。
+  # 设不上或探测不通就沿用原来的全局代理（记一笔，不判失败）——那是 2027-01-02 之前的跑法，虚拟路由跑一阵后可能吞新连接。
+  if [ "${SUITE_PROXY_TUNNEL:-1}" = "1" ] && [[ "$PROXY0" = *:* ]] && [ "$PROXY0" != ":0" ]; then
+    PROXY_TUNNEL_PORT="${PROXY0##*:}"
+    if ensure_reverse && as settings put global http_proxy "127.0.0.1:$PROXY_TUNNEL_PORT" && sleep 3 && tunnel_ok; then
+      check "上游流量改走 adb 反向转发的隧道（127.0.0.1:$PROXY_TUNNEL_PORT → 宿主机的同一个端口；原来是 $PROXY0）" true
+    else
+      PROXY_TUNNEL_PORT=""
+      as settings put global http_proxy "$PROXY0"; sleep 3
+      note "上游流量没走成隧道，沿用模拟器的全局代理" "$PROXY0——虚拟路由跑一阵后可能吞新连接，见 README"
+    fi
+  fi
   as test -f "$SHARED/$D5_PLAIN.opticon" && HAD_MIRROR_PLAIN=1
   as test -f "$SHARED/$D5_CUSTOM.opticon" && HAD_MIRROR_CUSTOM=1
   MASTER0=$(shared_flag master_switch.opticon)
@@ -1596,7 +1610,11 @@ setup() {
   adb -s "$S" logcat -c -b all   # 从干净的状态开始记（崩溃总闸只看本次运行期间）
   note "环境：被测包" "$(as dumpsys package "$PKG" | tr -d '\r' | grep -m1 -E 'versionName' | tr -s ' ' | sed 's/^ //') / $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null)"
   note "环境：设备" "$AVD_NAME（$S）Android $(as getprop ro.build.version.release | tr -d '\r') / API $(as getprop ro.build.version.sdk | tr -d '\r')，密度 $DENSITY px/dp"
-  note "环境：测试源" "http://127.0.0.1:$PORT/（用到本机源的场景走 adb 反向转发、临时去掉全局代理；其余经模拟器的全局代理）"
+  if [ -n "$PROXY_TUNNEL_PORT" ]; then
+    note "环境：测试源与上游" "http://127.0.0.1:$PORT/（用到本机源的场景走 adb 反向转发、临时去掉全局代理）；其余经 adb 反向转发的隧道 127.0.0.1:$PROXY_TUNNEL_PORT 走宿主机的代理（模拟器原来的全局代理是 $PROXY0）"
+  else
+    note "环境：测试源" "http://127.0.0.1:$PORT/（用到本机源的场景走 adb 反向转发、临时去掉全局代理；其余经模拟器的全局代理 $PROXY0）"
+  fi
   if [ -n "$PICP_HASH0" ]; then
     su_ "cd $P/files && tar -cf /data/local/tmp/opticon-suite-picp.tar picp"
     check "已备份图标库（内容哈希 $PICP_HASH0）" as test -s /data/local/tmp/opticon-suite-picp.tar
@@ -1631,12 +1649,13 @@ restore() {
   [ -n "$IME0" ] && { [ "$IME0" = "null" ] && as settings delete secure show_ime_with_hard_keyboard || as settings put secure show_ime_with_hard_keyboard "$IME0"; }
   [ -n "$COOLDOWN0" ] && as settings put global notification_cooldown_enabled "$COOLDOWN0"
   [ "$NOTIF_GRANTED0" = "0" ] && as pm revoke "$PKG" android.permission.POST_NOTIFICATIONS
-  # d13 临时去掉过模拟器的全局代理：没改回来就改回来
-  if [ -n "${PROXY0:-}" ]; then
-    [ "$(as settings get global http_proxy | tr -d '\r')" = "$PROXY0" ] || as settings put global http_proxy "$PROXY0"
-    check_eq "还原：模拟器的全局代理" "$(as settings get global http_proxy | tr -d '\r')" "$PROXY0" || RESTORE_FAILED=1
+  # 开跑前的全局代理（PROXY_ORIGIN0）：准备阶段可能把它指到了隧道上，d13 / 本机源直连也临时改过——没改回来就改回来
+  if [ -n "${PROXY_ORIGIN0:-}" ]; then
+    [ "$(as settings get global http_proxy | tr -d '\r')" = "$PROXY_ORIGIN0" ] || as settings put global http_proxy "$PROXY_ORIGIN0"
+    check_eq "还原：模拟器的全局代理" "$(as settings get global http_proxy | tr -d '\r')" "$PROXY_ORIGIN0" || RESTORE_FAILED=1
   fi
   adb -s "$S" reverse --remove "tcp:$PORT" >/dev/null 2>&1   # 本机源直连用的反向转发，用完撤掉
+  if [ -n "${PROXY_TUNNEL_PORT:-}" ]; then adb -s "$S" reverse --remove "tcp:$PROXY_TUNNEL_PORT" >/dev/null 2>&1; fi   # 上游隧道的也是
   echo good > "$DIR/payloads/mode.txt"
   clear_notifications
   if as test -d "$SHARED.removed"; then    # d9 中途失败时的兜底：目录被移走了就放回去
@@ -1757,6 +1776,7 @@ for s in d1 d2 d3 d4 d5 d6 d6b d7 d8 d9 d10 d10b d11 d12 d13 d14 d15 d16 d17 d18
     log "设备不接收点击，终止。看报告目录 diag-before-$s/ 里的现场"
     break
   fi
+  ensure_reverse >/dev/null 2>&1 || true   # 设备重启会清掉反向转发（本机源的、上游隧道的）：每个场景之前补一次，补不上由用到它的场景自己报
   log "──── $s ────"
   require_avd
   SCENARIO_DONE=0
