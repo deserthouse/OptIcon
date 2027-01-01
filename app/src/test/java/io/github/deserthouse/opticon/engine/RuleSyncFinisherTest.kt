@@ -25,6 +25,9 @@ class RuleSyncFinisherTest {
     private var sharedHasAll = true
     private var mirrorFixes = true
     private var presenceCheckThrows = false
+    // 读进内存那一步出异常、内存里是不是已经读着（「已是最新」那一组用例用）
+    private var importThrows = false
+    private var alreadyLoaded = false
 
     @Before
     fun reset() {
@@ -32,6 +35,7 @@ class RuleSyncFinisherTest {
         failMirror = false; failRevokeLock = false; undeletable = emptySet()
         revokedWriteOk = true; stampOk = true; watchChecks = false
         sharedHasAll = true; mirrorFixes = true; presenceCheckThrows = false
+        importThrows = false; alreadyLoaded = false
     }
 
     private val customized = setOf("com.custom")
@@ -165,7 +169,11 @@ class RuleSyncFinisherTest {
 
     /** 会核实镜像的收尾。上面那台不核实（默认当作齐全），只为测四步顺序。 */
     private fun checkingFinisher() = RuleSyncFinisher(
-        importLegacyRules = { calls += "import" },
+        importLegacyRules = {
+            calls += "import"
+            if (importThrows) throw IllegalStateException("disk broke")
+        },
+        isLibraryLoaded = { calls += "loaded"; alreadyLoaded },
         withPipeline = { label, block ->
             calls += "lock:$label"
             block()
@@ -205,9 +213,40 @@ class RuleSyncFinisherTest {
     fun `when upstream has nothing new and the mirrors are complete nothing is republished`() {
         assertTrue(checkingFinisher().repairIfNeeded())
 
-        assertEquals(listOf("present"), calls)
+        assertEquals(listOf("loaded", "import", "present"), calls)
         assertEquals(listOf("rule sync follow-up: snapshot unchanged, mirrors complete — nothing to republish"), infos)
         assertTrue(warns.isEmpty())
+    }
+
+    @Test
+    fun `an unchanged sync still reads the library into memory`() {
+        // 2027-01-01 批 3 设备取证：进程启动时盘上还没有规则库、之后它才出现（备份还原、取证脚本挪回来），
+        // 一次「已是最新」的同步不读进内存，正开着的详情页就一直说「还没同步」
+        checkingFinisher().repairIfNeeded()
+
+        assertEquals("loaded", calls.first())
+        assertEquals("import", calls[1])
+    }
+
+    @Test
+    fun `an unchanged sync leaves a library that is already in memory alone`() {
+        // 已经读着的时候再读一遍没有收获：旧版规则源会把盘上的文件原样重写一次，一级缓存也会被清掉
+        alreadyLoaded = true
+
+        assertTrue(checkingFinisher().repairIfNeeded())
+
+        assertEquals(listOf("loaded", "present"), calls)
+    }
+
+    @Test
+    fun `a library that cannot be read into memory on an unchanged sync is logged and the sync is not reported as incomplete`() {
+        // 这一步只管内存：读不进来时镜像该齐还是齐，不能把「已是最新」报成「没做完」
+        importThrows = true
+
+        assertTrue(checkingFinisher().repairIfNeeded())
+
+        assertTrue(warns.any { it.contains("reading the library into memory failed") })
+        assertEquals(listOf("loaded", "import", "present"), calls)
     }
 
     @Test
@@ -218,7 +257,7 @@ class RuleSyncFinisherTest {
 
         assertTrue(checkingFinisher().repairIfNeeded())
 
-        assertEquals(listOf("present", "lock:ania-sync-mirror", "mirror", "present", "stamp"), calls)
+        assertEquals(listOf("loaded", "import", "present", "lock:ania-sync-mirror", "mirror", "present", "stamp"), calls)
         assertFalse("这一轮没有撤销，不动撤销清单", calls.any { it.startsWith("lock:ania-sync-revoke") })
         assertTrue(warns.isEmpty())
     }

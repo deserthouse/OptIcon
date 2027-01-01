@@ -575,6 +575,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         val rulesDir = java.io.File(ctx.filesDir, "fankes_cache")
         return io.github.deserthouse.opticon.engine.RuleSyncFinisher(
             importLegacyRules = { io.github.deserthouse.opticon.engine.RuleLibraryLoader.load(ctx, routedFormat) },
+            // 「已是最新」那条路只在内存里没有规则库时才读（2027-01-01 批 3 设备取证）
+            isLibraryLoaded = { io.github.deserthouse.opticon.engine.IconLibEngine.isLoaded() },
             // Z4③（架构前置）：批量覆写共享产物与保存流水线互斥——这是 Coordinator 锁外最实际的交错写者
             withPipeline = { label, block ->
                 io.github.deserthouse.opticon.engine.publish.PublishCoordinator.withPipelineBlocking(label) { block() }

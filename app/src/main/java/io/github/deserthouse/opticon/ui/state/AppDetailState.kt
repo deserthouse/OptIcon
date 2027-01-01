@@ -64,7 +64,7 @@ data class AppDetailState(
     /** A5.2（R2-06）：预览分态单源——Current/Updating/Missing/Rejected 收敛到
      *  EditorSessionCore.PreviewState（此前布尔双参散布+sealed 声明零消费双轨）。 */
     val previewState: io.github.deserthouse.opticon.ui.session.EditorSessionCore.PreviewState =
-        io.github.deserthouse.opticon.ui.session.EditorSessionCore.PreviewState.Missing,
+        io.github.deserthouse.opticon.ui.session.EditorSessionCore.PreviewState.Missing(),
     val previewMode: StatusBarMode = StatusBarMode.DARK
 )
 

@@ -30,10 +30,12 @@ import io.github.deserthouse.opticon.ui.session.PackSaveCheck
 import io.github.deserthouse.opticon.ui.session.PreparedIcon
 import io.github.deserthouse.opticon.ui.session.SaveResult
 import io.github.deserthouse.opticon.ui.session.iconConfig
+import io.github.deserthouse.opticon.ui.session.missingReason
 import io.github.deserthouse.opticon.ui.session.packChoice
 import io.github.deserthouse.opticon.ui.session.packSaveCheck
 import io.github.deserthouse.opticon.ui.session.saveBlockRes
 import io.github.deserthouse.opticon.ui.session.saveEditorConfig
+import io.github.deserthouse.opticon.ui.session.sourceIdentity
 import io.github.deserthouse.opticon.ui.state.AlgoSource
 import io.github.deserthouse.opticon.ui.state.AppDetailState
 import io.github.deserthouse.opticon.ui.state.FlatSource
@@ -81,7 +83,20 @@ class AppDetailViewModel(
 
     private fun changeSource(change: (AppDetailState) -> AppDetailState) {
         session.bumpInput() // 旧来源的异步结果不可覆盖新选择
+        editSource(change)
+    }
+
+    /** 一次可能改来源的编辑（换源、上传完成、选中 Material 图标）。落稿之后来源身份若变了，屏幕上
+     *  那张图立刻标成「生成中」——不等 300 ms 防抖；否则这一小会儿里旧图配着新来源的名字，被当成
+     *  当前结果（OI26-06，2027-01-01）。只动参数（拖滑杆）时身份不变，旧图照留。 */
+    private fun editSource(change: (AppDetailState) -> AppDetailState) {
+        val before = _state.value.sourceIdentity()
         drafts.edit(change)
+        if (_state.value.sourceIdentity() != before) markUpdating()
+    }
+
+    private fun markUpdating() {
+        _state.update { it.copy(previewState = EditorSessionCore.PreviewState.Updating(lastSourceTag = it.hitSource.name)) }
     }
 
     /** M4：当前 algo 来源图的输入分类（换图时自动分类+参数重置） */
@@ -132,6 +147,12 @@ class AppDetailViewModel(
             appBitmap = drawableToBitmap(app.icon, OUTPUT_SIZE)
 
             val packs = withContext(Dispatchers.IO) { IconPackEngine.listInstalledIconPacks(context) }
+            // 进程被回收之后详情页可能直接恢复，首页的 ViewModel 没机会先跑，内存里就没有规则库——预览查不到、
+            // 保存也烘不出图，预览卡还会把「没载入」说成「还没同步」（2027-01-01 盲审 P1）。这里自己载入：
+            // 载入过一次的跳过；确实没同步过的很快返回，预览卡照实说「还没同步规则库」
+            withContext(Dispatchers.IO) {
+                if (!IconLibEngine.isLoaded()) runCatching { loadRuleLibraryForActiveSource(context) }
+            }
             // A06（F1-2）：详情页快照经仓库单一出口——加载与保存消费同一表示，
             // legacy method_ 键在此处自动迁移。
             val saved = withContext(Dispatchers.IO) { AppIconConfigRepository.load(packageName) }
@@ -337,6 +358,8 @@ class AppDetailViewModel(
     fun setMethodEnabled(enabled: Boolean) {
         // 拨开之后来源要重算：关着时字段是 DISABLED，不能照搬到「开关开着」的那一句上
         drafts.edit { it.copy(methodEnabled = enabled, hitSourceResolved = it.hitSourceResolved && !enabled) }
+        // 拨开后预览卡展开：先说「生成中」，不等 300 ms 防抖——否则「没有图的原因」那一版会先闪一下再换成结果（OI26-03）
+        if (enabled) markUpdating()
         debouncePreview()
     }
 
@@ -364,6 +387,9 @@ class AppDetailViewModel(
      *  私有副本以 App 属主常读，重绘随时可用原色字节。 */
     fun applyUploadedIcon(uri: String) {
         val gen = session.bumpInput()
+        // 解码、转存要花一点时间：这期间屏幕上的旧图标就不是当前选择的结果了，先标「生成中」（OI26-06）；
+        // 解码失败会退回去重算，不会停在「生成中」
+        markUpdating()
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
@@ -402,13 +428,14 @@ class AppDetailViewModel(
                 _saveFeedback.value = getApplication<Application>().getString(
                     io.github.deserthouse.opticon.R.string.upload_decode_failed
                 )
+                computePreviewNow() // 选择没变：把刚才标成「生成中」的旧图算回来
                 return@launch
             }
             val (classified, stablePath) = result
             // Q3：素材确实导入成功才置脏——失败路径（含解码失败）不留假脏，
             // 离开时不再误弹「未保存更改」
             // U-1：扁平列表使上传可从任意策略触达——落稿进 ALGORITHM 域
-            drafts.edit {
+            editSource {
                 it.copy(customIconPath = stablePath, algoSource = AlgoSource.LOCAL_FILE,
                     capturedOriginalInUse = false, redrawParams = autoParamsFor(classified))
                     .alignedTo(IconStrategy.ALGORITHM)
@@ -432,6 +459,7 @@ class AppDetailViewModel(
             return
         }
         val gen = session.bumpInput()
+        markUpdating() // 同 applyUploadedIcon：转存期间旧图标不算当前结果；失败会重算回来
         viewModelScope.launch {
             val ref = withContext(Dispatchers.IO) {
                 val bytes = runCatching { originalFile.readBytes() }.getOrNull() ?: return@withContext null
@@ -442,6 +470,7 @@ class AppDetailViewModel(
                 _saveFeedback.value = getApplication<Application>().getString(
                     io.github.deserthouse.opticon.R.string.upload_decode_failed
                 )
+                computePreviewNow()
                 return@launch
             }
             applyUploadedIconFromPath(ref.path, fromCaptured = true)
@@ -450,6 +479,7 @@ class AppDetailViewModel(
 
     private fun applyUploadedIconFromPath(path: String, fromCaptured: Boolean = false) {
         val gen = session.bumpInput()
+        markUpdating()
         viewModelScope.launch {
             val classified = withContext(Dispatchers.IO) {
                 decodeFileOrUri(getApplication(), path)?.let { bmp ->
@@ -460,7 +490,7 @@ class AppDetailViewModel(
             }
             if (!session.isCurrentInput(gen)) return@launch
             // U-1：同上传链——抓取原图亦可从任意策略触达，落稿进 ALGORITHM 域
-            drafts.edit {
+            editSource {
                 it.copy(customIconPath = path, algoSource = AlgoSource.LOCAL_FILE,
                     capturedOriginalInUse = fromCaptured,
                     redrawParams = classified?.let(::autoParamsFor) ?: it.redrawParams)
@@ -472,7 +502,7 @@ class AppDetailViewModel(
     }
 
     fun setCustomIconPath(path: String?) {
-        drafts.edit { it.copy(customIconPath = path, redrawParams = if (path == null) it.redrawParams else RedrawParams()) }
+        editSource { it.copy(customIconPath = path, redrawParams = if (path == null) it.redrawParams else RedrawParams()) }
         debouncePreview()
         val gen = session.bumpInput()
         if (path == null) {
@@ -541,7 +571,8 @@ class AppDetailViewModel(
         }
     }
     fun setEmojiText(text: String?) {
-        drafts.edit { it.copy(emojiText = text) }
+        // 文字是来源身份的一部分（见 editSource）：清空文字也算换来源，旧图立刻标「生成中」
+        editSource { it.copy(emojiText = text) }
         debouncePreview()
     }
     /**
@@ -551,6 +582,7 @@ class AppDetailViewModel(
      */
     fun applyMaterialIcon(name: String, rendered: android.graphics.Bitmap) {
         val gen = session.bumpInput()
+        markUpdating() // 同 applyUploadedIcon
         viewModelScope.launch {
             val ctx = getApplication<Application>()
             val ok = withContext(Dispatchers.IO) {
@@ -564,9 +596,10 @@ class AppDetailViewModel(
             if (!session.isCurrentInput(gen)) return@launch
             if (!ok) {
                 _saveFeedback.value = ctx.getString(io.github.deserthouse.opticon.R.string.save_failed)
+                computePreviewNow() // 选择没变：重算回来
                 return@launch
             }
-            drafts.edit {
+            editSource {
                 it.copy(
                     materialIconName = name, algoSource = AlgoSource.MATERIAL_LIB,
                     capturedOriginalInUse = false
@@ -729,11 +762,14 @@ class AppDetailViewModel(
         val pkgAtStart = s.packageName // RB-3b：会话切走后过期预览不回填
         // C08（X4）：关闭态不再画应用图标伪结果——契约回落=规则库/原生图标，
         // 启动图标轮廓不代表真实回落产物；空预览+既有关闭引导文案才是诚实表达
-        if (!s.methodEnabled) { _state.update { it.copy(previewBitmap = null, previewState = EditorSessionCore.PreviewState.Missing, hitSource = HitSource.DISABLED, hitSourceResolved = true) }; return }
+        if (!s.methodEnabled) { _state.update { it.copy(previewBitmap = null, previewState = EditorSessionCore.PreviewState.Missing(), hitSource = HitSource.DISABLED, hitSourceResolved = true) }; return }
         _state.update { it.copy(previewState = EditorSessionCore.PreviewState.Updating(lastSourceTag = s.hitSource.name)) }
         try {
             val ctx = getApplication<Application>().applicationContext
-            val result = withContext(Dispatchers.IO) { bakeCurrentState(ctx, s) }
+            // 规则库有没有同步过也在这一趟里读（锁内一次，不占主线程）——无图的原因要用它分「没同步」和「没收录」
+            val (result, rulesLoaded) = withContext(Dispatchers.IO) {
+                bakeCurrentState(ctx, s) to IconLibEngine.isLoaded()
+            }
             if (!session.isLatestPreviewRound(gen)) return // C05：过期任务不回填
             if (_state.value.packageName != pkgAtStart) return // RB-3b：会话已切走
             // Q10（C08 残余）：守卫拒绝（不可用素材）不再与"未配置"共用"?"——
@@ -741,7 +777,13 @@ class AppDetailViewModel(
             val ps = when {
                 result.rejected -> EditorSessionCore.PreviewState.Rejected(result.detail.orEmpty())
                 result.bitmap != null -> EditorSessionCore.PreviewState.Current(result.source.name)
-                else -> EditorSessionCore.PreviewState.Missing
+                // OI26-03：没有图时说清是哪一种没有，预览卡据此给下一步
+                else -> EditorSessionCore.PreviewState.Missing(
+                    missingReason(
+                        s.strategy, s.assetSubStrategy, s.algoSource, s.selectedPackIconDrawable != null,
+                        result.detail, rulesLoaded
+                    )
+                )
             }
             _state.update {
                 it.copy(
@@ -754,12 +796,23 @@ class AppDetailViewModel(
         } catch (e: Exception) {
             if (!session.isLatestPreviewRound(gen)) return
             TraceLogger.w("OptIcon/AppDetailVM", "runPreview failed: ${e.message}")
-            // A5.2：异常也必须落终态，否则 Updating 态卡死 spinner
-            val ps = if (_state.value.previewBitmap != null) EditorSessionCore.PreviewState.Current(HitSource.OTHER.name)
-                     else EditorSessionCore.PreviewState.Missing
-            _state.update { it.copy(hitSource = HitSource.OTHER, hitSourceResolved = true, previewState = ps) }
+            // OI26-06（2027-01-01）：生成出异常时不再把屏幕上已有的图标成当前结果——它是上一个来源或上一组
+            // 参数的图。旧图撤下、落失败态，预览卡给「重试」。A5.2：异常也必须落终态，否则 Updating 卡死。
+            _state.update {
+                it.copy(
+                    previewBitmap = null, hitSource = HitSource.OTHER, hitSourceResolved = true,
+                    previewState = EditorSessionCore.PreviewState.Failed(it.hitSource.name)
+                )
+            }
         }
     }
+
+    /** 预览失败态的「重试」 */
+    fun retryPreview() = computePreviewNow()
+
+    /** 从设置页回来之后重算一次预览（2027-01-01 盲审 P2）：在设置里同步了规则库再回来，预览卡还停在
+     *  「还没同步规则库」，下一张卡却已经写「已收录」。页面的打开状态没变、`loadApp` 不会再跑，由界面在回来时调这里。 */
+    fun refreshPreview() = computePreviewNow()
 
     private fun bakeCurrentState(context: android.content.Context, s: AppDetailState): IconEngine.BakeResult {
         // A3（阶段 3）：统一烘焙入口——预览与保存共用同一生产路径。

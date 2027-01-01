@@ -109,6 +109,10 @@ object IconLibEngine {
         return File(dir, META_FILE).exists()
     }
 
+    /** 这个进程里是否已经载入过一份规则库（规则库快照或旧版规则）。false = 这台设备上还没同步过——
+     *  与 [hasIcon] 分开回答：没同步过和库里没有这个应用，给用户的下一步不一样（OI26-03）。 */
+    fun isLoaded(): Boolean = lock.read { isInitialized }
+
     fun hasIcon(packageName: String): Boolean {
         if (!isInitialized) return false
         return lock.read {

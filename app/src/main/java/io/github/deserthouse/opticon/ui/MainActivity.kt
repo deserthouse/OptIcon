@@ -111,6 +111,9 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.enterPop(): EnterT
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.exitPop(): ExitTransition =
     slideOutHorizontally(tween(NAV_DURATION, easing = NAV_EASING)) { it / 4 } + fadeOut(tween(NAV_DURATION))
 
+/** 列表页返回栈条目的 SavedStateHandle 里存「详情页保存结果」那句话的键（OI26-13）。 */
+private const val DETAIL_SAVE_MESSAGE = "detail_save_message"
+
 @Composable
 fun OptIconNavHost() {
     val navController = rememberNavController()
@@ -126,15 +129,28 @@ fun OptIconNavHost() {
             enterTransition = { enterPush() }, exitTransition = { exitPush() },
             popEnterTransition = { enterPop() }, popExitTransition = { exitPop() }
         ) {
-            composable(Routes.LIST) {
+            composable(Routes.LIST) { entry ->
                 AppListScreen(
                     onNavigateToDetail = { pkg -> navController.navigate(Routes.detail(pkg)) },
-                    onNavigateToSettings = { navController.navigate(Routes.SETTINGS) }
+                    onNavigateToSettings = { navController.navigate(Routes.SETTINGS) },
+                    // 详情页「保存并离开」带回的那句话（OI26-13，2027-01-01）放在列表页这个返回栈条目的
+                    // SavedStateHandle 里：详情页自己的提示条随导航消失；放在这里，进程被回收后回来也还能显示一次
+                    saveResult = entry.savedStateHandle.getStateFlow<String?>(DETAIL_SAVE_MESSAGE, null),
+                    onSaveResultShown = { entry.savedStateHandle[DETAIL_SAVE_MESSAGE] = null }
                 )
             }
             composable(route = Routes.DETAIL, arguments = listOf(navArgument("pkg") { type = NavType.StringType })) { entry ->
                 val pkg = entry.arguments?.getString("pkg").orEmpty()
-                AppDetailScreen(packageName = pkg, onNavigateBack = { navController.popBackStack() })
+                AppDetailScreen(
+                    packageName = pkg,
+                    onNavigateBack = { navController.popBackStack() },
+                    onSavedAndExit = { message ->
+                        navController.previousBackStackEntry?.savedStateHandle?.set(DETAIL_SAVE_MESSAGE, message)
+                        navController.popBackStack()
+                    },
+                    // 预览卡与图标库那一段的「去同步」：设置页压在详情页上面，返回时草稿与弹层打开态都还在
+                    onOpenSettings = { navController.navigate(Routes.SETTINGS) }
+                )
             }
             composable(Routes.SETTINGS) {
                 SettingsScreen(navController = navController)

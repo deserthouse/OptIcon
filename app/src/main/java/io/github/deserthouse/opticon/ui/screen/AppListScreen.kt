@@ -127,6 +127,9 @@ import io.github.deserthouse.opticon.ui.theme.OptShapes
 fun AppListScreen(
     onNavigateToDetail: (String) -> Unit,
     onNavigateToSettings: () -> Unit,
+    // 详情页「保存并离开」带回的一句话（OI26-13，2027-01-01），显示过一次就清掉
+    saveResult: kotlinx.coroutines.flow.StateFlow<String?> = kotlinx.coroutines.flow.MutableStateFlow(null),
+    onSaveResultShown: () -> Unit = {},
     viewModel: AppListViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -164,6 +167,16 @@ fun AppListScreen(
     }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    // 回到这一页时把详情页带回的那句话显示一次。先清再显示：显示挂起期间用户又进了详情页再回来，
+    // 不会把同一句显示第二遍
+    androidx.compose.runtime.LaunchedEffect(saveResult) {
+        saveResult.collect { message ->
+            if (!message.isNullOrBlank()) {
+                onSaveResultShown()
+                snackbarHostState.showSnackbar(message, withDismissAction = true)
+            }
+        }
+    }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         snackbarHost = { SnackbarHost(snackbarHostState) },

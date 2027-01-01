@@ -1,8 +1,6 @@
 package io.github.deserthouse.opticon.ui.screen
 
 
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -108,6 +106,10 @@ import kotlinx.coroutines.withContext
 fun AppDetailScreen(
     packageName: String,
     onNavigateBack: () -> Unit,
+    // OI26-13（2027-01-01）：「保存并离开」时把保存结果的提示交给上一页显示一次——本页的提示条随导航消失
+    onSavedAndExit: (String) -> Unit,
+    // OI26-03 / OI26-07：预览卡与图标库那一段的「去同步」——去设置页；回来时本页与草稿都还在
+    onOpenSettings: () -> Unit,
     viewModel: AppDetailViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -120,6 +122,7 @@ fun AppDetailScreen(
     LaunchedEffect(packageName) { viewModel.loadApp(packageName) }
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val openLink = rememberLinkOpener(snackbarHostState)
     val saveFeedback by viewModel.saveFeedback.collectAsState()
     LaunchedEffect(saveFeedback) {
         saveFeedback?.let {
@@ -149,7 +152,11 @@ fun AppDetailScreen(
         androidx.activity.compose.BackHandler { requestLeave() }
     }
     LaunchedEffect(saveState) {
-        if (saveState == SaveState.SavedAndExit) onNavigateBack()
+        if (saveState == SaveState.SavedAndExit) {
+            // OI26-13：保存结果的话带到上一页去说（本页的提示条随导航消失），本页这次不显示。
+            // saveConfig 在同一个主线程片段里先写 saveState 再写 saveFeedback，这里读到的已经是那一句
+            onSavedAndExit(viewModel.saveFeedback.value.also { viewModel.consumeSaveFeedback() } ?: "")
+        }
     }
     if (showUnsavedDialog) {
         AlertDialog(
@@ -163,6 +170,12 @@ fun AppDetailScreen(
                 ) { Text(stringResource(R.string.unsaved_save), fontWeight = FontWeight.Medium) }
             },
             dismissButton = {
+                // 「继续编辑」原先只能靠点对话框外面或系统返回（OI26-15 的文案部分，2027-01-01）。AlertDialog 的
+                // 两个按钮槽都落在同一个流式布局里，同一个槽发出两个按钮就是两项——窄屏大字下各自换行，不会被截掉
+                // （Material 3 1.5.0-alpha22 的字节码核过：AlertDialogImpl → AlertDialogFlowRow → FlowRow）
+                TextButton(onClick = { showUnsavedDialog = false }) {
+                    Text(stringResource(R.string.unsaved_keep_editing))
+                }
                 TextButton(onClick = { showUnsavedDialog = false; viewModel.discardDraft(); onNavigateBack() }) {
                     Text(stringResource(R.string.unsaved_discard), color = MaterialTheme.colorScheme.error)
                 }
@@ -173,6 +186,21 @@ fun AppDetailScreen(
     val pickLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         // A04（F2-1）：解码成功才原子切源（LOCAL_FILE）；失败保持旧选择
         uri?.let { viewModel.applyUploadedIcon(it.toString()) }
+    }
+
+    // OI26-03 / OI26-07（2027-01-01）：从设置页回来时重算一次预览。在设置里同步了规则库再回来，页面的打开状态没变、
+    // loadApp 不会再跑，预览卡会停在「还没同步规则库」，下一张卡却已经写「已收录」（盲审 P2）。
+    // 本页重新进入组合时读这个标记；存成 rememberSaveable，去设置页的路上进程被回收也不会丢
+    var refreshAfterSettings by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (refreshAfterSettings) {
+            refreshAfterSettings = false
+            viewModel.refreshPreview()
+        }
+    }
+    val openSettings: () -> Unit = {
+        refreshAfterSettings = true
+        onOpenSettings()
     }
 
     // ── Source change sheet ──
@@ -198,7 +226,8 @@ fun AppDetailScreen(
                 viewModel.applyAssetSelection(sub, pack, drawable, picp, revision)
                 showAssetPicker = false
                 pendingPickerSub = null
-            }
+            },
+            onOpenSettings = openSettings
         )
         return
     }
@@ -294,7 +323,12 @@ fun AppDetailScreen(
                 Column {
                     PreviewCard(
                         state.previewBitmap, state.previewMode, state.previewState, viewModel::togglePreviewMode,
-                        sourceTag = stringResource(sourceTagRes(state.hitSource, state.hitSourceResolved))   // 批 W U10：不再显示枚举名（ADAPTIVE 这类）
+                        // OI26-03 / OI26-06（2027-01-01）：没有图可看时的下一步
+                        onPickSource = { showSourceSheet = true },
+                        onOpenSettings = openSettings,
+                        onRetry = viewModel::retryPreview,
+                        sourceTag = stringResource(sourceTagRes(state.hitSource, state.hitSourceResolved)),   // 批 W U10：不再显示枚举名（ADAPTIVE 这类）
+                        appName = state.appName
                     )
                     Spacer(Modifier.height(OptSpacing.cardGap))
                 }
@@ -304,7 +338,7 @@ fun AppDetailScreen(
             AnimatedVisibility(visible = state.methodEnabled) {
                 Column {
                     when (state.strategy) {
-                        IconStrategy.FANKES -> FankesAdjustments(state)
+                        IconStrategy.FANKES -> FankesAdjustments(state, onRequest = { openLink(ADAPTATION_REQUEST_URL) })
                         IconStrategy.ASSET_IMPORT -> AssetImportAdjustments(state, viewModel, tuningVisible)
                         IconStrategy.ALGORITHM -> AlgorithmAdjustments(viewModel, tuningVisible)
                     }
@@ -444,9 +478,12 @@ private fun SourceSummaryRow(state: AppDetailState, onShowSheet: () -> Unit) {
 }
 
 // ━━━ ③a: FANKES adjustments ━━━
+/** 规则库适配申请的地址（fankes / ANIP 的贡献页）。 */
+internal const val ADAPTATION_REQUEST_URL =
+    "https://betterandroid.github.io/android-notification-icon-project/en/contribute/request"
+
 @Composable
-private fun FankesAdjustments(state: AppDetailState) {
-    val ctx = LocalContext.current
+private fun FankesAdjustments(state: AppDetailState, onRequest: () -> Unit) {
     // Q2（K11）：规则库索引读取移出组合
     val fankesHasIcon by androidx.compose.runtime.produceState(initialValue = false, state.packageName) {
         value = withContext(kotlinx.coroutines.Dispatchers.IO) { IconLibEngine.hasIcon(state.packageName) }
@@ -460,7 +497,7 @@ private fun FankesAdjustments(state: AppDetailState) {
             } else {
                 Text(stringResource(R.string.strategy_fankes_not_covered), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://betterandroid.github.io/android-notification-icon-project/en/contribute/request"))) },
+                OutlinedButton(onClick = onRequest,
                     modifier = Modifier.fillMaxWidth(), shape = OptShapes.medium) {
                     Text(stringResource(R.string.strategy_fankes_submit_btn), fontSize = io.github.deserthouse.opticon.ui.theme.OptTypeAdjustments.compactButton)
                 }

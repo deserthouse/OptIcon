@@ -21,10 +21,17 @@ package io.github.deserthouse.opticon.engine
  * [finish] 返回 false = 规则库已同步，但镜像或撤销清理没有做完（独立复审 D-04：这两件事的结果分开报）。
  *
  * 上游没有新版本时走 [repairIfNeeded]（盲审 BU-02）：共享目录里的镜像可能已经不全（被用户或清理工具
- * 清掉、上一次收尾中途被杀、镜像时写失败），「请再同步一次」要真的能把它们补回来。
+ * 清掉、上一次收尾中途被杀、镜像时写失败），「请再同步一次」要真的能把它们补回来。这条路在内存里没有规则库时
+ * 先把它读进来——「盘上不用换」与「内存里有没有」是两回事（2027-01-01 批 3 设备取证：进程启动时盘上还没有规则库、
+ * 之后才出现，一次「已是最新」的同步不读，正开着的详情页就一直说「还没同步」，要退出再进来才恢复）。
  */
 internal class RuleSyncFinisher(
     private val importLegacyRules: () -> Unit,
+    /**
+     * 内存里有没有规则库。[repairIfNeeded] 只在没有时才读：已经读着的时候再读一遍没有收获，旧版规则源还会把盘上的
+     * 文件原样重写一次、一级缓存也会被清掉。默认当作没有（只测四步顺序的旧用例不看它）。
+     */
+    private val isLibraryLoaded: () -> Boolean = { false },
     /** 与保存流水线互斥。[label] 只用于日志与排查。 */
     private val withPipeline: (label: String, block: () -> Unit) -> Unit,
     private val mirrorAll: () -> Unit,
@@ -82,13 +89,22 @@ internal class RuleSyncFinisher(
     }
 
     /**
-     * 规则库没有变化时的收尾：镜像齐全就什么都不做；缺了就重新镜像（幂等）并写版本戳，
-     * 让 hook 重新取图。撤销清单不动——这一轮没有撤销，上一轮的清单是什么就是什么。
+     * 规则库没有变化时的收尾：内存里没有规则库时先读进来（同 [finish] 的第一步，但读不进来只记日志、不改变结论），
+     * 镜像齐全就不再补发；缺了就重新镜像（幂等）并写版本戳，让 hook 重新取图。撤销清单不动——这一轮没有撤销，
+     * 上一轮的清单是什么就是什么。
      *
      * @return false = 镜像不全，补发之后仍然不全（或者镜像这一步出异常）。核实不出结果也按不全处理：
      *         宁可让用户再同步一次，也不把「不知道发没发出去」报成已发布。
      */
     fun repairIfNeeded(): Boolean {
+        // 这一步只管内存，不改变下面按结果核对镜像的结论：读不进来记日志，不把「已是最新」报成没做完
+        if (!isLibraryLoaded()) {
+            try {
+                importLegacyRules()
+            } catch (t: Throwable) {
+                warn("rule sync follow-up: reading the library into memory failed: $t")
+            }
+        }
         if (present()) {
             info("rule sync follow-up: snapshot unchanged, mirrors complete — nothing to republish")
             return true

@@ -18,6 +18,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import io.github.deserthouse.opticon.R
@@ -117,7 +118,17 @@ fun EmojiInputDialog(
                 value = text,
                 onValueChange = { text = it },
                 singleLine = true,
-                label = { Text(stringResource(R.string.algo_source_emoji_hint)) }
+                label = { Text(stringResource(R.string.algo_source_emoji_hint)) },
+                // F4（2027-01-01）：提示原先写「单个字符」，实际接受多字符——图形只取第一个码点（EmojiRenderer）。
+                // 超过一个字时在下面照实说；没超过时那一行透明占位，对话框高度不随输入跳
+                supportingText = {
+                    val several = text.text.codePointCount(0, text.text.length) > 1
+                    Text(
+                        stringResource(R.string.emoji_first_char_note),
+                        color = if (several) MaterialTheme.colorScheme.onSurfaceVariant else androidx.compose.ui.graphics.Color.Transparent,
+                        modifier = if (several) Modifier else Modifier.clearAndSetSemantics { }
+                    )
+                }
             )
         },
         confirmButton = {

@@ -41,12 +41,15 @@ class EditorSessionCore {
         if (activePkg == pkg) activePkg = null
     }
 
-    /** RB-3b：预览结果的内部分态建模（UI 分态在 RB-4a 落屏）。 */
+    /** RB-3b：预览结果的内部分态建模（UI 分态在 RB-4a 落屏）。
+     *  [Missing] 带原因（OI26-03，2027-01-01）：规则库没同步、库里没有这个应用、还没选素材原先共用一句话；
+     *  [Failed] 是生成时出了异常（OI26-06）：旧图不再当作当前结果，留给用户重试。 */
     sealed interface PreviewState {
         data class Current(val sourceTag: String) : PreviewState
         data class Updating(val lastSourceTag: String?) : PreviewState
-        data object Missing : PreviewState
+        data class Missing(val reason: MissingReason = MissingReason.SOURCE_NOT_READY) : PreviewState
         data class Rejected(val reason: String) : PreviewState
+        data class Failed(val lastSourceTag: String?) : PreviewState
     }
 
     private var activePkg: String? = null

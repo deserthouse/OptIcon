@@ -72,7 +72,7 @@ private fun bakeFankes(pkg: String): IconEngine.BakeResult {
 
 private fun bakeAdaptiveRoute(config: AppIconConfig, inputs: BakeInputs): IconEngine.BakeResult {
     val fg = inputs.adaptiveForeground
-        ?: return IconEngine.BakeResult(null, HitSource.AUTO_MISS, "not an adaptive icon")
+        ?: return IconEngine.BakeResult(null, HitSource.AUTO_MISS, BakeDetail.NOT_ADAPTIVE)
     // 守卫的说明原样带出去：前景层是实心图又取不出图形时，详情页据此提示「换一个来源」
     val baked = IconEngine.bakeAdaptiveForegroundResult(fg, config.params.scale)
     return when {
@@ -89,13 +89,13 @@ private fun bakePicpRoute(config: AppIconConfig, inputs: BakeInputs): IconEngine
         val src = if (inputs.hitSource != HitSource.OTHER) inputs.hitSource else HitSource.PICP
         IconEngine.BakeResult(cached, src)
     } else {
-        IconEngine.BakeResult(null, HitSource.AUTO_MISS, "picp not fetched")
+        IconEngine.BakeResult(null, HitSource.AUTO_MISS, BakeDetail.PICP_NOT_FETCHED)
     }
 }
 
 private fun bakeLocalFile(context: Context, config: AppIconConfig, inputs: BakeInputs): IconEngine.BakeResult {
     if (config.customIconPath.isNullOrBlank()) {
-        return IconEngine.BakeResult(null, HitSource.AUTO_MISS, "algo: no file")
+        return IconEngine.BakeResult(null, HitSource.AUTO_MISS, BakeDetail.NO_FILE)
     }
     // OI-04: hand the ORIGINAL bitmap to the redraw engine — pre-whitening
     // destroys the bg/fg color distance the keying depends on.
@@ -110,7 +110,7 @@ private fun bakeLocalFile(context: Context, config: AppIconConfig, inputs: BakeI
         android.graphics.BitmapFactory.decodeFile(config.customIconPath, opts)
             ?: decodeUri(context, config.customIconPath!!)
     } catch (_: Exception) { null }
-    if (src == null) return IconEngine.BakeResult(null, HitSource.AUTO_MISS, "algo: file decode failed")
+    if (src == null) return IconEngine.BakeResult(null, HitSource.AUTO_MISS, BakeDetail.FILE_DECODE_FAILED)
 
     return when (val outcome = IconRedrawEngine.redraw(src, config.params)) {
         is IconRedrawEngine.RedrawOutcome.Ok -> {
@@ -132,12 +132,12 @@ private fun decodeUri(context: Context, path: String): Bitmap? = try {
 
 private fun bakeMaterialLib(context: Context, config: AppIconConfig): IconEngine.BakeResult {
     if (config.materialIconName.isNullOrBlank()) {
-        return IconEngine.BakeResult(null, HitSource.AUTO_MISS, "algo: no material icon")
+        return IconEngine.BakeResult(null, HitSource.AUTO_MISS, BakeDetail.NO_MATERIAL_ICON)
     }
     // T4-A：读选择时持久化的资产位图（缺失=未在此设备选择过或资产被清——诚实 miss）
     val assetFile = MaterialIconRenderer.materialAssetPath(context, config.materialIconName)
     if (!assetFile.isFile) {
-        return IconEngine.BakeResult(null, HitSource.AUTO_MISS, "algo: material asset missing (re-select the icon)")
+        return IconEngine.BakeResult(null, HitSource.AUTO_MISS, BakeDetail.MATERIAL_ASSET_MISSING)
     }
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(assetFile.absolutePath, bounds)
@@ -145,7 +145,7 @@ private fun bakeMaterialLib(context: Context, config: AppIconConfig): IconEngine
     while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 512) sample *= 2
     val bmp = BitmapFactory.decodeFile(assetFile.absolutePath,
         BitmapFactory.Options().apply { inSampleSize = sample })
-        ?: return IconEngine.BakeResult(null, HitSource.AUTO_MISS, "algo: material asset decode failed")
+        ?: return IconEngine.BakeResult(null, HitSource.AUTO_MISS, BakeDetail.MATERIAL_ASSET_DECODE_FAILED)
     return when (val outcome = IconRedrawEngine.redraw(bmp, config.params)) {
         is IconRedrawEngine.RedrawOutcome.Ok -> {
             bmp.recycle()
@@ -160,10 +160,10 @@ private fun bakeMaterialLib(context: Context, config: AppIconConfig): IconEngine
 
 private fun bakeEmojiText(config: AppIconConfig): IconEngine.BakeResult {
     if (config.emojiText.isNullOrBlank()) {
-        return IconEngine.BakeResult(null, HitSource.AUTO_MISS, "algo: no emoji/text")
+        return IconEngine.BakeResult(null, HitSource.AUTO_MISS, BakeDetail.NO_EMOJI_TEXT)
     }
     val bmp = EmojiRenderer.renderToWhiteBitmap(config.emojiText)
-        ?: return IconEngine.BakeResult(null, HitSource.AUTO_MISS, "algo: emoji render failed")
+        ?: return IconEngine.BakeResult(null, HitSource.AUTO_MISS, BakeDetail.EMOJI_RENDER_FAILED)
     return when (val outcome = IconRedrawEngine.redraw(bmp, config.params)) {
         is IconRedrawEngine.RedrawOutcome.Ok -> {
             bmp.recycle()

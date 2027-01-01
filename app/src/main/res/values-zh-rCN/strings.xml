@@ -104,9 +104,9 @@
 
     <string name="enable_custom_icon">开启自定义通知图标</string>
     <string name="detail_enable_hint">先打开上方开关，才能配置此应用的通知图标替换策略；关闭时下方选项均不可用，该应用回落规则库图标（如无规则则保持原生）。</string>
-    <string name="source_prefix">来源: %s</string>
+    <string name="source_prefix">来源：%s</string>
         <string name="save_blocked_no_icon">未能生成规范图标，本次未保存；已保留您原先的设置与图标。</string>
-    <string name="config_saved">已保存并发布，该应用的新通知将使用新图标</string>
+    <string name="config_saved">图标配置已保存</string>
 
     <string name="strategy_fankes_covered">该应用已在通知图标适配规则库中，可直接使用。</string>
     <string name="strategy_fankes_not_covered">尚未被规则库收录，可在下方提交适配申请。</string>
@@ -117,10 +117,8 @@
     <string name="algo_source_material_desc">从分类 Material 图标中选择</string>
     <string name="algo_source_emoji">Emoji / 文字</string>
     <string name="algo_source_emoji_desc">用 Emoji 或字符生成图标</string>
-    <string name="algo_source_emoji_hint">Emoji 或单个字符</string>
-    <string name="picp_go_to_settings">前往 设置 → 应用图标订阅源 同步下载</string>
+    <string name="algo_source_emoji_hint">Emoji 或文字</string>
     <string name="strategy_picp_not_downloaded">本地暂无完美图标资产，检查更新？</string>
-    <string name="strategy_picp_submit_hint">如果更新后依然没有，你可以给完美图标计划项目提交该应用的图标申请。</string>
     <string name="strategy_picp_submit_btn">前往 GitHub 提交适配申请</string>
     <string name="strategy_asset_open_pack_app">跳转到图标包应用</string>
     <string name="no_icon_packs_installed">没有检测到可用图标包。请安装或启用兼容的图标包后重新检测。</string>
@@ -154,8 +152,6 @@
     <string name="asset_sub_pack">图标包</string>
     <string name="asset_picp_ready">素材已就绪</string>
     <string name="asset_picp_download">获取素材</string>
-    <string name="picp_download_retry">重试获取</string>
-    <string name="picp_download_failed">获取失败——请检查订阅源/网络后重试</string>
     <string name="packs_loading">正在加载图标包…</string>
     <string name="app_load_failed">无法加载该应用</string>
     <string name="sync_picp_retrying">正在重试下载…</string>
@@ -198,7 +194,6 @@
     <string name="source_captured_desc">用系统通知栏里抓到的原始图标重绘</string>
     <string name="badge_covered">已覆盖</string>
     <string name="badge_cached">已缓存</string>
-    <string name="badge_need_download">需下载</string>
     <string name="badge_captured">已抓取</string>
     <string name="strategy_fankes_label_short">规则库（ANIP）</string>
     <string name="strategy_fankes_desc">图标来自社区维护的 ANIP 规则库</string>
@@ -209,7 +204,7 @@
     <string name="save_blocked_guard">该图片来源无法提取出规范图形——请换一张图片（如纯色底图标）再试。</string>
     <string name="save_failed">保存失败，请重试；若持续失败请检查存储权限。</string>
     <string name="save_partial_newer_draft">已保存上一版本；您的新改动尚未保存。</string>
-    <string name="config_saved_disabled">已保存：自定义图标已关闭，通知将回落规则库/原生图标。</string>
+    <string name="config_saved_disabled">已关闭此应用的自定义图标</string>
     <string name="save_recovery_pending">发布失败且自动恢复也未成功。旧图标仍在使用；已保留恢复记录，下次打开本应用时自动完成恢复。</string>
     <string name="save_disable_cleanup_failed">自定义图标已关闭，但旧文件清理失败；不影响图标替换功能。</string>
     <string name="save_in_progress">正在保存，请稍候。</string>
@@ -422,9 +417,9 @@
     <string name="pill_adaptive">自适应</string>
     <string name="pill_noncompliant">不符合规范</string>
     <string name="unsaved_title">有未保存的修改</string>
-    <string name="unsaved_body">你修改了该应用的图标设置但尚未保存，离开前要保存吗？</string>
+    <string name="unsaved_body">这个应用的图标草稿还没保存，离开前要保存吗？（色彩策略是即时生效的，不受影响）</string>
     <string name="unsaved_save">保存并离开</string>
-    <string name="unsaved_discard">放弃</string>
+    <string name="unsaved_discard">放弃草稿</string>
 
     <!-- UI redesign v0.5.0 — 首页状态大卡 -->
     <string name="hero_active_subtitle">模块连接正常 · 已配置 %1$d 个应用</string>
@@ -437,4 +432,27 @@
     <string name="restart_result_ok">命令已发送，SystemUI 重启中</string>
     <string name="restart_result_failed">重启失败，请检查 Root 授权%1$s</string>
     <string name="restart_result_error">无法启动 su：%1$s</string>
+    <!-- 批 3（2027-01-01）：说得清——预览无图的原因、图标库的状态、保存提示、放弃对话框 -->
+    <string name="unsaved_keep_editing">继续编辑</string>
+    <string name="emoji_first_char_note">通知栏只显示第一个字</string>
+    <string name="preview_missing_rules_not_synced">还没同步规则库。同步之后，库里收录的应用会出现在这里。</string>
+    <string name="preview_missing_not_in_rules">当前规则库里没有「%1$s」。</string>
+    <string name="preview_missing_asset_unreadable">这个来源的素材在本地读不出来，重新选一次试试。</string>
+    <string name="preview_missing_not_adaptive">这个应用的图标不支持分层拆解。</string>
+    <string name="preview_failed_hint">没能生成预览。可以重试，或者换个来源。</string>
+    <string name="preview_action_change_source">换个来源</string>
+    <string name="preview_action_sync_rules">去同步</string>
+    <string name="preview_action_retry">重试</string>
+    <string name="link_open_failed">没有能打开这个链接的应用，地址已复制到剪贴板。</string>
+    <string name="badge_picp_not_synced">未同步</string>
+    <string name="picp_library_not_synced">还没同步图标库。同步之后，库里有的应用会出现在这里。</string>
+    <string name="picp_go_to_settings_btn">去设置同步</string>
+    <string name="picp_sync_size_hint">整库下载前会先确认体积。</string>
+    <string name="picp_not_in_library">图标库里还没有「%1$s」。</string>
+    <string name="picp_request_hint">可以给完美图标计划提交这个应用的图标申请。</string>
+    <string name="picp_unreadable">图标库里有这个应用，但本地的图标文件读不出来。</string>
+    <string name="picp_resync">重新同步</string>
+    <string name="hide_builtin_title">隐藏内置订阅源？</string>
+    <string name="hide_builtin_body">「%1$s」会从这个列表里隐藏。之后可以在同一分区用「恢复默认」找回来。</string>
+    <string name="hide_builtin_btn">隐藏</string>
 </resources>
