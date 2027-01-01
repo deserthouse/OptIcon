@@ -353,7 +353,8 @@ internal fun CreditEntry(project: String, description: String, url: String) {
             }.padding(horizontal = 16.dp, vertical = 6.dp)
         ) {
             Text(url, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
-            Icon(Icons.AutoMirrored.Rounded.Launch, stringResource(R.string.hero_status_cd), Modifier.padding(start = 8.dp).size(16.dp), tint = MaterialTheme.colorScheme.primary)
+            // 说明的是这个动作（在浏览器里打开），不是它的样子（OI26-04）；原先借用的是首页状态徽章的说明
+            Icon(Icons.AutoMirrored.Rounded.Launch, stringResource(R.string.cd_open_credit_page), Modifier.padding(start = 8.dp).size(16.dp), tint = MaterialTheme.colorScheme.primary)
         }
     }
 }

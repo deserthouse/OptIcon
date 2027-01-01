@@ -192,14 +192,15 @@ d5() {  # 上游撤销在通知读取的两条通道上生效（需要外网）
   prefs_inject "$OUT/p-d5.xml"
   # 起点先对齐到当前上游（2026-11-29 整跑实证）：上一轮中途被打断时（d10b 的收尾没跑到），规则库里留着套件自己的
   # 测试包，下面同步时它们会和植入的两个包一起被撤销，「2 个撤销」就对不上。先同步一次，把规则库弄成当前上游的干净快照。
-  # 这一步的目的是把起点弄干净，不是测网络：只对「下载失败」重试，最多三次（2026-11-30）。
+  # 这一步的目的是把起点弄干净，不是测网络：只对「下载失败」重试，最多六次（2026-11-30 定三次；
+  # 2027-01-01 批 2 整跑里上游清单连着超时，三次不够——d12 / d16 的还原因此各判了一次失败，加到六次）。
   local st0 attempt
-  for attempt in 1 2 3; do
+  for attempt in 1 2 3 4 5 6; do
     clear_logs
     rule_sync || { check "D5 起点对齐：打开设置页并找到同步按钮" false; return; }
     st0=$(rule_wait 300)
     case "$st0" in *"Download failed"*) ;; *) break;; esac
-    [ "$attempt" -lt 3 ] || break
+    [ "$attempt" -lt 6 ] || break
     note "D5 起点对齐：第 $attempt 次尝试「下载失败」（上游网络），20 秒后重试" "$(hook_logs | grep -m1 'OptIcon/Net' | sed 's/^.*OptIcon\/Net: //' | cut -c1-160)"
     sleep 20
   done
@@ -480,11 +481,12 @@ anip_restore() {
   local_net_off   # 回到真实上游要外网：先把代理写回
   local st attempt
   # 上游网络偶发不稳（2026-11-30 整跑：发布清单 15 秒超时，退回整库又遇连接被切）：这一步的目的是把规则库放回去，
-  # 不是测网络——只对「下载失败」重试，最多三次、每次 20 秒后，每一次都记进报告。别的结局不重试。
+  # 不是测网络——只对「下载失败」重试，最多六次、每次 20 秒后，每一次都记进报告。别的结局不重试。
+  # （2026-11-30 定三次；2027-01-01 批 2 整跑里清单连着超时三次，d12 / d16 的还原因此各判了一次失败，加到六次。）
   # 2027-01-01 整跑：清单超时之后整库下载成功，规则库回到了真实上游、来历却记成整库通道，下面的「来自官方发布通道」
   # 判了失败。同样是上游网络造成的，同样重试——认的是日志里的那两句（清单请求失败 + 取字节失败），别的退回不重试。
   local why
-  for attempt in 1 2 3; do
+  for attempt in 1 2 3 4 5 6; do
     anip_prefs "$1-restore"
     clear_logs
     rule_sync || { check "$1 还原：打开设置页并找到同步按钮" false; return; }
@@ -496,7 +498,7 @@ anip_restore() {
       why="发布清单没取到，退回了整库"
     fi
     [ -n "$why" ] || break
-    [ "$attempt" -lt 3 ] || break
+    [ "$attempt" -lt 6 ] || break
     note "$1 还原：第 $attempt 次尝试「$why」（上游网络），20 秒后重试" "$(hook_logs | grep -m1 'OptIcon/Net' | sed 's/^.*OptIcon\/Net: //' | cut -c1-160)"
     sleep 20
   done

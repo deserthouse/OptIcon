@@ -132,7 +132,7 @@ fun AppDetailScreen(
     val isDirty by viewModel.isDirty.collectAsState()
     val saveState by viewModel.saveState.collectAsState()
     val scope = rememberCoroutineScope()
-    var showUnsavedDialog by remember { mutableStateOf(false) }
+    var showUnsavedDialog by rememberSaveable { mutableStateOf(false) }   // OI26-14：重建后「未保存的更改」对话框还在
     val savingMsg = stringResource(R.string.save_in_progress)
     fun requestLeave() {
         when {
@@ -176,14 +176,16 @@ fun AppDetailScreen(
     }
 
     // ── Source change sheet ──
-    var showSourceSheet by remember { mutableStateOf(false) }
+    var showSourceSheet by rememberSaveable { mutableStateOf(false) }   // OI26-14：重建后来源列表还在（换深浅色时正挑到一半）
     // ── Full-screen asset picker (ME-03/B2) ──
     var showAssetPicker by rememberSaveable { mutableStateOf(false) } // V03（RB-3c）：重建不丢选择器打开态
     // T-B2：扁平来源列表的本地分发态——素材选择器预选段 + Material/Emoji 弹层
     // （自 AlgorithmAdjustments 上提：入口收敛到来源列表后，弹层与策略卡解耦）
     var pendingPickerSub by rememberSaveable { mutableStateOf<AssetSubStrategy?>(null) } // U-3：回收后预选段不丢
-    var showMaterialPicker by remember { mutableStateOf(false) }
-    var showEmojiInput by remember { mutableStateOf(false) }
+    // OI26-14（2027-01-01）：换深浅色、旋转都会重建 Activity——弹层的打开态要跟着回来，否则输到一半的
+    // emoji 对话框、刚打开的图标库直接消失（输入内容在 EmojiInputDialog 里自己存）
+    var showMaterialPicker by rememberSaveable { mutableStateOf(false) }
+    var showEmojiInput by rememberSaveable { mutableStateOf(false) }
     val scroll = rememberScrollState()
 
     // Only one screen owns touch and accessibility focus. Keep the editor and its scroll position.
@@ -313,7 +315,7 @@ fun AppDetailScreen(
             AnimatedVisibility(visible = state.methodEnabled) {
                 Column {
                     Spacer(Modifier.height(OptSpacing.cardGap))
-                    var showColorSheet by remember { mutableStateOf(false) }
+                    var showColorSheet by rememberSaveable { mutableStateOf(false) }
                     val colorLabel = when (state.colorOverride) {
                         "mono" -> stringResource(R.string.color_override_mono)
                         "color" -> stringResource(R.string.color_override_color)
@@ -368,6 +370,8 @@ fun AppDetailScreen(
     if (showMaterialPicker) {
         MaterialIconPickerSheet(
             onDismiss = { showMaterialPicker = false },
+            // 当前来源就是 Material 图标库时，网格里标出现在用的是哪一个
+            current = state.materialIconName.takeIf { state.algoSource == AlgoSource.MATERIAL_LIB },
             onPick = { name, bmp ->
                 viewModel.applyMaterialIcon(name, bmp)
                 showMaterialPicker = false

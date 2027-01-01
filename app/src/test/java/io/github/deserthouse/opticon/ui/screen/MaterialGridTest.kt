@@ -52,4 +52,17 @@ class MaterialGridTest {
         assertEquals(listOf("cat_Tools", "cat_Social"), rows.map { it.key })
         assertEquals(listOf(true, false), rows.map { (it as MaterialGridRow.Header).first })
     }
+
+    // ━━ 读屏念的图标名（OI26-04，2027-01-01）：格子里原先没有说明 ━━
+
+    @Test
+    fun `every built-in icon has its own spoken name`() {
+        val names = MaterialIconRenderer.categories.flatMap { it.second.map { it.first } }
+        val labels = names.map { materialIconLabelRes(it) }
+        assertTrue("有图标没登记读屏名字：$names", labels.none { it == 0 })
+        // 各不相同：同一类里挨着的图标，读屏全靠这句话区分
+        assertEquals(labels.size, labels.toSet().size)
+        // 没登记的名字不落到随便哪一个上，调用方退回念原名
+        assertEquals(0, materialIconLabelRes("SomethingNew"))
+    }
 }

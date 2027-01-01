@@ -29,6 +29,74 @@ fun materialCategoryTitleRes(category: IconCategory): Int = when (category) {
 }
 
 /**
+ * 图标名 → 读屏时念的名字（OI26-04，2027-01-01）。图标名是写进配置的标识（「ThumbUp」「LocalOffer」），
+ * 直接念出来没人听得懂；名字交给图标自己的说明，格子可点的那一层合并后一格只念一遍。
+ * 没有登记的名字返回 0，调用方退回念原名。
+ */
+fun materialIconLabelRes(name: String): Int = when (name) {
+    "Chat" -> R.string.material_icon_chat
+    "Email" -> R.string.material_icon_email
+    "Call" -> R.string.material_icon_call
+    "Message" -> R.string.material_icon_message
+    "Contacts" -> R.string.material_icon_contacts
+    "Phone" -> R.string.material_icon_phone
+    "MailOutline" -> R.string.material_icon_mail_outline
+    "AlternateEmail" -> R.string.material_icon_alternate_email
+    "People" -> R.string.material_icon_people
+    "Person" -> R.string.material_icon_person
+    "Group" -> R.string.material_icon_group
+    "Share" -> R.string.material_icon_share
+    "ThumbUp" -> R.string.material_icon_thumb_up
+    "Favorite" -> R.string.material_icon_favorite
+    "Forum" -> R.string.material_icon_forum
+    "Public" -> R.string.material_icon_public
+    "Settings" -> R.string.material_icon_settings
+    "Build" -> R.string.material_icon_build
+    "Search" -> R.string.material_icon_search
+    "Extension" -> R.string.material_icon_extension
+    "Code" -> R.string.material_icon_code
+    "BugReport" -> R.string.material_icon_bug_report
+    "Security" -> R.string.material_icon_security
+    "Lock" -> R.string.material_icon_lock
+    "SportsEsports" -> R.string.material_icon_sports_esports
+    "VideogameAsset" -> R.string.material_icon_videogame_asset
+    "Star" -> R.string.material_icon_star
+    "Casino" -> R.string.material_icon_casino
+    "EmojiEvents" -> R.string.material_icon_emoji_events
+    "Rocket" -> R.string.material_icon_rocket
+    "RocketLaunch" -> R.string.material_icon_rocket_launch
+    "PlayArrow" -> R.string.material_icon_play_arrow
+    "MusicNote" -> R.string.material_icon_music_note
+    "Headphones" -> R.string.material_icon_headphones
+    "Camera" -> R.string.material_icon_camera
+    "Photo" -> R.string.material_icon_photo
+    "Movie" -> R.string.material_icon_movie
+    "Palette" -> R.string.material_icon_palette
+    "Mic" -> R.string.material_icon_mic
+    "Notifications" -> R.string.material_icon_notifications
+    "Info" -> R.string.material_icon_info
+    "Warning" -> R.string.material_icon_warning
+    "CheckCircle" -> R.string.material_icon_check_circle
+    "Cloud" -> R.string.material_icon_cloud
+    "Sync" -> R.string.material_icon_sync
+    "Update" -> R.string.material_icon_update
+    "PowerSettingsNew" -> R.string.material_icon_power_settings_new
+    "ShoppingCart" -> R.string.material_icon_shopping_cart
+    "Store" -> R.string.material_icon_store
+    "ShoppingBag" -> R.string.material_icon_shopping_bag
+    "CreditCard" -> R.string.material_icon_credit_card
+    "LocalOffer" -> R.string.material_icon_local_offer
+    "Redeem" -> R.string.material_icon_redeem
+    "DirectionsCar" -> R.string.material_icon_directions_car
+    "DirectionsBus" -> R.string.material_icon_directions_bus
+    "Flight" -> R.string.material_icon_flight
+    "Map" -> R.string.material_icon_map
+    "Navigation" -> R.string.material_icon_navigation
+    "LocationOn" -> R.string.material_icon_location_on
+    else -> 0
+}
+
+/**
  * 把「类别 → 图标」摊平成网格的行：每个类别先一行标题、再是它的图标。第一个类别的标题上方留白小一些
  * （它紧贴着网格顶部），其余类别的标题上方留白大一些——分组靠留白，不加分隔线。
  */
