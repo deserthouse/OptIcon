@@ -100,6 +100,7 @@ object IconPackEngine {
         val categories = mutableListOf<PackCategory>()
         for (cat in categoryXml) {
             val names = mutableListOf<String>()
+            val listed = HashSet<String>()
             for (name in cat.iconNames) {
                 val existing = byDrawable[name]
                 if (existing == null && !ok(name)) { unresolved++; continue }
@@ -107,7 +108,7 @@ object IconPackEngine {
                 if (cat.title !in current.categories) {
                     byDrawable[name] = current.copy(categories = current.categories + cat.title)
                 }
-                if (name !in names) names.add(name)
+                if (listed.add(name)) names.add(name)
             }
             if (names.isNotEmpty()) categories.add(PackCategory(cat.title, names))
         }
@@ -167,10 +168,11 @@ object IconPackEngine {
         val result = mutableListOf<PackCategory>()
         var title: String? = null
         var names: MutableList<String>? = null   // 当前分类的名字；null = 手上没有没收好的分类
+        var seen: MutableSet<String>? = null     // 名字查重用集合：Arcticons 一个分类几千个名字，线性扫描是 n²（实测目录解析 789 ms）
         fun close() {
             val n = names ?: return
             if (n.isNotEmpty()) result.add(PackCategory(title.orEmpty(), n))
-            title = null; names = null
+            title = null; names = null; seen = null
         }
         var event = c.next()
         while (event != XmlPullParser.END_DOCUMENT) {
@@ -178,12 +180,13 @@ object IconPackEngine {
                 event == XmlPullParser.START_TAG && c.name == "category" -> {
                     close()   // 同级写法：下一个分类开始，上一个就结束了（它没有自己的结束标签可等）
                     title = c.attr("title")?.trim().orEmpty()
-                    names = mutableListOf()
+                    names = mutableListOf(); seen = HashSet()
                 }
                 event == XmlPullParser.START_TAG && c.name == "item" -> {
                     val n = names ?: mutableListOf<String>().also { names = it }   // 第一个分类之前的条目：未分类
+                    val s = seen ?: HashSet<String>().also { seen = it }
                     val text = c.attr("drawable") ?: readText(c)
-                    if (text.isNotEmpty() && text !in n) n.add(text)
+                    if (text.isNotEmpty() && s.add(text)) n.add(text)
                 }
                 event == XmlPullParser.END_TAG && c.name == "category" && names?.isNotEmpty() == true -> close()   // 嵌套写法：装着条目的分类到头了
                 // 自闭合的分类（`<category title="…"/>`）到结束标签时还空着：它的条目在后面同级排着，不在这里收
@@ -238,7 +241,13 @@ object IconPackEngine {
      * 一个图标包的目录：appfilter 的映射与分类目录的并集（见 [buildCatalogue]）。读不出来（包没了、资源打不开、
      * XML 坏了）返回 null——调用方报「读不出来」，与「空目录」（icons 为空、error 不设）分开。
      */
-    fun loadCatalogue(context: Context, iconPackPkg: String): PackCatalogue? {
+    fun loadCatalogue(context: Context, iconPackPkg: String): PackCatalogue? =
+        cached(catalogueCache, iconPackPkg, currentRevision(context, iconPackPkg)) { loadCatalogueNow(context, iconPackPkg) }
+
+    private val catalogueCache = RevisionCache<PackCatalogue>()
+    private val overviewCache = RevisionCache<PackOverview>()
+
+    private fun loadCatalogueNow(context: Context, iconPackPkg: String): PackCatalogue? {
         val t0 = System.currentTimeMillis()
         try {
             val packRes = context.packageManager.getResourcesForApplication(iconPackPkg)
@@ -294,7 +303,10 @@ object IconPackEngine {
     data class PackOverview(val match: String?, val samples: List<String>)
 
     /** 只读 appfilter，比整份目录轻。读不出来（包没了、XML 坏了）返回 null。 */
-    fun overview(context: Context, iconPackPkg: String, targetPkg: String): PackOverview? = try {
+    fun overview(context: Context, iconPackPkg: String, targetPkg: String): PackOverview? =
+        cached(overviewCache, "$iconPackPkg|$targetPkg", currentRevision(context, iconPackPkg)) { overviewNow(context, iconPackPkg, targetPkg) }
+
+    private fun overviewNow(context: Context, iconPackPkg: String, targetPkg: String): PackOverview? = try {
         val packRes = context.packageManager.getResourcesForApplication(iconPackPkg)
         val xmlId = packRes.getIdentifier("appfilter", "xml", iconPackPkg)
         if (xmlId == 0) PackOverview(null, emptyList())

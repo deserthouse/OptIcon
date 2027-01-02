@@ -146,8 +146,9 @@ internal object PackSearch {
             val k = hit.kind
             if (k != kind) {
                 kind = k
-                rows.add(GridRow.Heading("$k:heading", k.label(), null, sizes[k] ?: 0))
+                // 折叠着的组件匹配只出一行折叠行（它自己就是这一段的标题，带着数量）；展开之后才是标题行 + 图标
                 if (k == HitKind.COMPONENT && fold) rows.add(GridRow.Folded("$k:folded", sizes[k] ?: 0))
+                else rows.add(GridRow.Heading("$k:heading", k.label(), null, sizes[k] ?: 0))
             }
             if (k == HitKind.COMPONENT && fold) continue
             rows.add(GridRow.Icon("$k:${hit.icon.drawableName}", hit.icon))

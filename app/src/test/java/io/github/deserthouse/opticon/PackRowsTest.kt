@@ -54,10 +54,11 @@ class PackRowsTest {
         repeat(150) { list.add(icon("_app$it", "com.bar$it/com.bar$it.SettingsActivity")) }
         val hits = PackSearch.search(list, pkg, label, "settings")
         val folded = PackSearch.searchRows(hits, "settings", unfoldComponents = false)
-        assertEquals(listOf(SectionLabel.EXACT to 1, SectionLabel.NAME to 13, SectionLabel.COMPONENT to 150), heads(folded))
+        assertEquals(listOf(SectionLabel.EXACT to 1, SectionLabel.NAME to 13), heads(folded))
         assertEquals(14, icons(folded).size)
-        // 折叠行紧跟在组件匹配的标题后面
-        assertEquals(GridRow.Heading("COMPONENT:heading", SectionLabel.COMPONENT, null, 150), folded[16])
+        // 折叠着的组件匹配只有折叠行（它自己就是标题，带数量），没有标题行
+        assertEquals(GridRow.Folded("COMPONENT:folded", 150), folded[16])
+        assertEquals(17, folded.size)
         assertEquals(listOf(GridRow.Folded("COMPONENT:folded", 150)), folded.filterIsInstance<GridRow.Folded>())
         assertEquals(folded.size, folded.map { it.key }.toSet().size)
         // 展开后 150 枚都在、没有折叠行
@@ -89,8 +90,9 @@ class PackRowsTest {
         assertEquals(2, only.size)
         // 别的组有结果时，同一个查询词的组件匹配要折
         val rows = PackSearch.searchRows(PackSearch.search(icons + icon("activity_log", "com.x/.Main"), pkg, label, "activity"), "activity", false)
-        assertEquals(listOf(SectionLabel.NAME to 1, SectionLabel.COMPONENT to 1), heads(rows))
-        assertEquals(1, rows.filterIsInstance<GridRow.Folded>().size)
+        // 折叠着的组件匹配只有折叠行，没有标题行
+        assertEquals(listOf(SectionLabel.NAME to 1), heads(rows))
+        assertEquals(listOf(GridRow.Folded("COMPONENT:folded", 1)), rows.filterIsInstance<GridRow.Folded>())
         assertEquals(1, icons(rows).size)
         // 没有结果就没有行
         assertTrue(PackSearch.searchRows(emptyList(), "nothing", false).isEmpty())
