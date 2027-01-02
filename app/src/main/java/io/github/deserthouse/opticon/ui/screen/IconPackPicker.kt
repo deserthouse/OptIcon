@@ -197,8 +197,10 @@ internal fun IconPackPicker(
     // 默认选哪个包：已保存的包沿用（哪怕现在不可用，由下面报「暂不可用」）；没有才替用户定，定不了就先出选包面板（只自动出一次）
     LaunchedEffect(packs, overviews, picked) {
         val list = packs ?: return@LaunchedEffect
-        val o = overviews ?: return@LaunchedEffect
         if (picked || pkg != null || list.isEmpty()) return@LaunchedEffect
+        // 只装了一个包：不必等小样读出来，立刻就定（同 PackSearch.defaultPack 的第一条）；等的这一下会让页面先空半秒
+        if (list.size == 1) { pkg = list[0].packageName; return@LaunchedEffect }
+        val o = overviews ?: return@LaunchedEffect
         val d = PackSearch.defaultPack(list.map { it.packageName }, o.filterValues { it?.match != null }.keys)
         if (d != null) pkg = d else if (!autoOpened) { autoOpened = true; sheet = true }
     }
@@ -273,8 +275,9 @@ internal fun IconPackPicker(
             if (active == null || cat == null || cat.icons.isEmpty()) {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                     if (!packs.isNullOrEmpty()) selector()
-                    // 说哪一句由 PackSearch.catalogueProblem 决定（有单测）：还在读是 NONE、画加载圈，别和「读不出来」混（审查 P1）
-                    val problem = when (PackSearch.catalogueProblem(packs, pkg, active != null, catalogue != null, icons)) {
+                    // 说哪一句由 PackSearch.catalogueProblem 决定（有单测）：还在读是 NONE、画加载圈，别和「读不出来」混（审查 P1）；
+                    // 默认选谁还没定下来（小样在读）时也不说「先选一个包」（b5d 取证的连拍抓到它闪了半秒）
+                    val problem = when (PackSearch.catalogueProblem(packs, pkg, active != null, catalogue != null, icons, overviews == null)) {
                         PackSearch.CatalogueProblem.NONE -> null
                         PackSearch.CatalogueProblem.NO_PACKS -> stringResource(R.string.no_icon_packs_installed)
                         PackSearch.CatalogueProblem.CHOOSE_PACK -> stringResource(R.string.pack_choose_prompt)   // 没替用户定、用户也没选

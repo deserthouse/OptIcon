@@ -145,6 +145,9 @@ class PackRowsTest {
         assertEquals(PackSearch.CatalogueProblem.NONE, PackSearch.catalogueProblem(one, "a", true, false, null))
         assertEquals(PackSearch.CatalogueProblem.NO_PACKS, PackSearch.catalogueProblem(emptyList<Any>(), null, false, false, null))
         assertEquals(PackSearch.CatalogueProblem.CHOOSE_PACK, PackSearch.catalogueProblem(listOf("a", "b"), null, false, false, null))
+        // 默认选谁还没定下来（各包的小样还在读）：同样不说「先选一个包」——b5d 取证的连拍抓到这句闪了半秒
+        assertEquals(PackSearch.CatalogueProblem.NONE, PackSearch.catalogueProblem(listOf("a", "b"), null, false, false, null, deciding = true))
+        assertEquals(PackSearch.CatalogueProblem.NONE, PackSearch.catalogueProblem(one, null, false, false, null, deciding = true))
         assertEquals(PackSearch.CatalogueProblem.PACK_UNAVAILABLE, PackSearch.catalogueProblem(one, "gone", false, false, null))
         // 目录读完了、得到 null：才是「读不出来」；读出来是空的：没有图标
         assertEquals(PackSearch.CatalogueProblem.READ_FAILED, PackSearch.catalogueProblem(one, "a", true, true, null))

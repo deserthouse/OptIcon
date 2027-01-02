@@ -193,13 +193,16 @@ internal object PackSearch {
      * 网格画不出图标时该说哪一句。包列表或当前包的目录还在读（packs == null、或包在而目录没读完）返回 [CatalogueProblem.NONE]——
      * 「读不出来」是目录读完了得到 null（[icons] == null 且 [catalogueLoaded]），两者不能混：混了的话每次打开都要先闪一下
      * 「无法读取图标包」加「重新检测」（批 5 独立审查 P1，2027-01-02）。
+     * [deciding]：没有保存过包、默认选谁还没定下来（各包的小样还在读）——这时也不说「先选一个包」，定下来再说
+     * （批 5 整跑 b5d 取证的连拍：点进来半秒内闪过「Choose a pack to start」加「Check again」）。
      */
     fun catalogueProblem(
-        packs: List<*>?, pkg: String?, activePresent: Boolean, catalogueLoaded: Boolean, icons: List<PackIcon>?
+        packs: List<*>?, pkg: String?, activePresent: Boolean, catalogueLoaded: Boolean, icons: List<PackIcon>?,
+        deciding: Boolean = false
     ): CatalogueProblem = when {
         packs == null -> CatalogueProblem.NONE
         packs.isEmpty() -> CatalogueProblem.NO_PACKS
-        pkg == null -> CatalogueProblem.CHOOSE_PACK
+        pkg == null -> if (deciding) CatalogueProblem.NONE else CatalogueProblem.CHOOSE_PACK
         !activePresent -> CatalogueProblem.PACK_UNAVAILABLE
         !catalogueLoaded -> CatalogueProblem.NONE
         icons == null -> CatalogueProblem.READ_FAILED
