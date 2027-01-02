@@ -136,7 +136,15 @@ picker_sections() {  # 批 5：分段、「更多组件匹配」折叠、选包�
   wait_node "Current asset: $EDITOR_ICON" 0 20 >/dev/null || return 1
   shot d31-05-detail-row
   tap_node "Current asset: $EDITOR_ICON" || return 1
-  wait_node "Locate selection" 0 30 >/dev/null || return 1
+  # 等到那一枚滚进屏幕、预览条也在，才判：预览条随网格第一帧就画出来，定位要等分段的行算好才滚——只等「Locate selection」
+  # 的那一份界面树里图标还没滚进来（批 5 整跑 b5c：停止时的界面上图标在、选中、预览齐全，脚本却判成「不在屏幕上」）
+  local left=30
+  while [ "$left" -gt 0 ]; do
+    dump
+    node_xy "$EDITOR_ICON" >/dev/null 2>&1 && node_xy "Locate selection" >/dev/null 2>&1 && break
+    sleep 2; left=$((left - 2))
+  done
+  [ "$left" -gt 0 ] || { check "D31 从当前素材行进入：30 秒内已保存的图标与预览条没有一起出现" false; return 1; }
   check "D31 从当前素材行进入：定位到已保存的图（选中、预览齐全）" picker_selected || return 1
   check "D31 定位到的图标在屏幕上" node_xy "$EDITOR_ICON" || return 1
   shot d31-06-located

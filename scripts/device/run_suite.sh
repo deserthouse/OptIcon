@@ -1272,8 +1272,10 @@ d20() {  # 图标包浏览（批 W4；批 5 改）：一个图标一格，按 co
   sleep 2
   scroll_to_node "Icon pack" && tap_node "Icon pack" || { check "D20 来源列表里有「Icon pack」" false; save_logs d20-failed; w_cleanup; return; }
   # 批 5：图标包页的顶栏写明为哪个应用选图标，没有换来源的下拉；只装了一个图标包时默认就选它
-  wait_node "Pick an icon for $W_APP" 0 20 >/dev/null || { check "D20 顶栏写明「Pick an icon for ${W_APP}」" false; shot d20-00-no-title; save_logs d20-failed; w_cleanup; return; }
-  check "D20 顶栏写明「Pick an icon for ${W_APP}」" true
+  # 等到当前包那一行出现再判：顶栏先画出来，包列表读到之后才有这一行——只等顶栏的那一份界面树里还没有它
+  # （批 5 整跑 b5c：16:54:40 顶栏在、这一行还没画出来，默认选包被误判成没生效；三秒后计数行就对上了）
+  wait_node "$W_PACK" 0 30 >/dev/null || { check "D20 顶栏写明「Pick an icon for ${W_APP}」、当前包那一行出现" false; shot d20-00-no-title; save_logs d20-failed; w_cleanup; return; }
+  check "D20 顶栏写明「Pick an icon for ${W_APP}」" node_xy "Pick an icon for $W_APP"
   check "D20 图标包页没有换来源的下拉标题" no_node "Choose asset"
   check "D20 没有自动弹出选包面板（默认选包生效；面板里的行也写着包名，光找到包名不算）" no_node "Choose an icon pack"
   check "D20 只装了一个图标包时默认选它（当前包那一行写着包名）" node_xy "$W_PACK"
