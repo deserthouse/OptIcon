@@ -423,16 +423,25 @@ d8() {  # 视觉项的采集与几何断言（2.0 倍字体、贴底软键盘、
   [ "$k" = 1 ] || note "D8 滚到底用的滑动次数" "$k 次${seen:+（见到底）}"
   # 一下滑过了头（惯性把第一项的标题顶出上沿）就小步找回：第一项出屏往回滚，回多了第三项出屏再往下一点。
   # 三项的标题加描述合计约 840px，比键盘上方的可视区（约 950px）矮——放得下，只是位置要对（2027-01-02 批 4 整跑第 2 轮：
-  # 一下滑了约 800px，「ANIP bundle」出屏，断言挂在这里；检查原先只认那一下的结果）。步子 400px / 400ms，最多六个来回。
-  local back n
-  for back in 1 2 3 4 5 6; do
+  # 一下滑了约 800px，「ANIP bundle」出屏，断言挂在这里；检查原先只认那一下的结果）。
+  # 步子必须比「三个标题同时可见」的窗口矮得多：那个窗口只有约 350px（批 4 的通过截图里第三项的标题刚进下沿、第一项的标题离上沿
+  # 约 230px；b5b 的失败截图是列表到底、比它再往下约 350px、第一项刚整个出屏），而 400px / 400ms 的一下带着惯性要挪 500~800px——
+  # 从窗口一侧跨到另一侧，方向跟着翻转，来回荡（批 4 两轮是 6 下、4 下才碰巧落进去；批 5 整跑 b5b 六下没落进去，报告目录
+  # 20270102-142651；按这套几何做的收敛模拟 `tests/batch5-20270102/sim_d8.py`：旧参数约 6% 的情形六下找不回来）。改成
+  # 200px / 1800ms（约 110px/s，低于 50dp/s 的惯性阈值）：不带惯性，一下最多挪 200px，从任何一侧都跳不过整个窗口。
+  # 上限 30 下；连着两下位置没变（到头了）就停，照样按数到的项数判。
+  local back n sig="" prev="" stuck=0
+  for back in $(seq 1 30); do
     n=$(grep -o 'text="PICP zipball"\|text="Legacy JSON"\|text="ANIP bundle"' "$OUT/_ui.xml" | wc -l)
     [ "$n" -eq 3 ] && break
-    if grep -q 'text="ANIP bundle"' "$OUT/_ui.xml"; then as input swipe 540 1200 540 800 400
-    else as input swipe 540 700 540 1100 400; fi
+    prev=$sig; sig=$(grep -o 'text="Legacy JSON"[^>]*bounds="[^"]*"' "$OUT/_ui.xml" | grep -o 'bounds="[^"]*"')
+    if [ -n "$sig" ] && [ "$sig" = "$prev" ]; then stuck=$((stuck + 1)); else stuck=0; fi
+    [ "$stuck" -lt 2 ] || break
+    if grep -q 'text="ANIP bundle"' "$OUT/_ui.xml"; then as input swipe 540 1200 540 1000 1800
+    else as input swipe 540 700 540 900 1800; fi
     sleep 1.5; dump
   done
-  [ "$back" = 1 ] || note "D8 滑过头之后找回用的滑动次数" "$back 次（最后数到 $n 项）"
+  [ "$back" = 1 ] || note "D8 滑过头之后找回用的滑动次数" "$back 次（最后数到 $n 项${stuck:+，位置不再变化}）"
   shot_dialog d8-02b-add-2x-scrolled || true
   check "D8 2.0 倍字体滚动后三个格式选项仍都可见" test "$n" -eq 3
   check "D8 2.0 倍字体下滚动后的行高都不低于 48dp" python "$DIR/radios.py" "$OUT/_ui.xml" "$DENSITY" _min_48

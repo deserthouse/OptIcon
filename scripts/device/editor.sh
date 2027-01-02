@@ -63,7 +63,15 @@ editor_recreate() {  # 后台回收后从同一张最近任务卡恢复，不能
   as input keyevent APP_SWITCH
   sleep 2
   as input tap "$((w/2))" "$((h*44/100))"
-  wait_node "Enable custom notification icon" 0 30 >/dev/null && node_xy "$W_APP" >/dev/null || return 1
+  # 等页面标志和应用名都出现再判：只等「Enable custom notification icon」的那一份界面树里顶栏的应用名可能还没画出来
+  # （2027-01-02 批 5 整跑 b5b 的 d27-pipe：详情其实恢复对了，失败截图里应用名、来源、文字都在，脚本却按「没恢复」提前返回）
+  local left=30
+  while [ "$left" -gt 0 ]; do
+    dump
+    node_xy "Enable custom notification icon" >/dev/null 2>&1 && node_xy "$W_APP" >/dev/null 2>&1 && break
+    sleep 2; left=$((left - 2))
+  done
+  [ "$left" -gt 0 ] || { note "$name 恢复等待" "30 秒内界面树里没有同时出现页面标志与应用名"; return 1; }
   now=$(as pidof "$PKG" | tr -d '\r')
   again=$(editor_foreground_task)
   note "$name 任务与进程" "task $task → $again, pid $old → $now"
