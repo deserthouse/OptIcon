@@ -118,8 +118,12 @@ import kotlinx.coroutines.withContext
 private data class Catalogue(val value: PackCatalogue?)
 private data class Preview(val choice: PackChoice, val original: Bitmap?, val glyph: Bitmap?, val rejected: Boolean)
 
-/** 网格这一刻的行，连同计数行要的数：命中数与它们带的映射数（折叠着的也算——计数行说的是命中了多少，不是画了多少） */
-private data class GridRows(val rows: List<GridRow>, val hits: Int, val mappings: Int)
+/** 网格这一刻的行，连同计数行要的数：命中数与它们带的映射数（折叠着的也算——计数行说的是命中了多少，不是画了多少）。
+ *  还记着它是按哪个查询词、哪种展开状态算出来的：定位只能拿「和当前输入一致」的那一份算位置（审查 P2，2027-01-02）。 */
+private data class GridRows(
+    val rows: List<GridRow>, val hits: Int, val mappings: Int,
+    val query: String, val unfolded: Boolean
+)
 
 @Composable
 private fun ObservePacks(reload: () -> Unit) {
@@ -269,13 +273,14 @@ internal fun IconPackPicker(
             if (active == null || cat == null || cat.icons.isEmpty()) {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                     if (!packs.isNullOrEmpty()) selector()
-                    val problem = when {
-                        packs == null -> null                                                   // 还在读
-                        packs.isNullOrEmpty() -> stringResource(R.string.no_icon_packs_installed)
-                        pkg == null -> stringResource(R.string.pack_choose_prompt)              // 没替用户定、用户也没选
-                        active == null -> stringResource(R.string.pack_not_available, pkg.orEmpty())
-                        icons == null -> stringResource(R.string.pack_catalog_error)
-                        else -> stringResource(R.string.no_icons_in_pack)
+                    // 说哪一句由 PackSearch.catalogueProblem 决定（有单测）：还在读是 NONE、画加载圈，别和「读不出来」混（审查 P1）
+                    val problem = when (PackSearch.catalogueProblem(packs, pkg, active != null, catalogue != null, icons)) {
+                        PackSearch.CatalogueProblem.NONE -> null
+                        PackSearch.CatalogueProblem.NO_PACKS -> stringResource(R.string.no_icon_packs_installed)
+                        PackSearch.CatalogueProblem.CHOOSE_PACK -> stringResource(R.string.pack_choose_prompt)   // 没替用户定、用户也没选
+                        PackSearch.CatalogueProblem.PACK_UNAVAILABLE -> stringResource(R.string.pack_not_available, pkg.orEmpty())
+                        PackSearch.CatalogueProblem.READ_FAILED -> stringResource(R.string.pack_catalog_error)
+                        PackSearch.CatalogueProblem.EMPTY -> stringResource(R.string.no_icons_in_pack)
                     }
                     if (problem == null) {
                         LoadingPacks()
@@ -480,21 +485,24 @@ private fun PackGrid(
         val t0 = System.currentTimeMillis()
         result = withContext(Dispatchers.Default) {
             if (q.isEmpty()) GridRows(PackSearch.browseRows(PackSearch.browse(catalogue, state.packageName, state.appName)),
-                icons.size, icons.sumOf { it.components.size })
+                icons.size, icons.sumOf { it.components.size }, q, unfolded)
             else {
                 val hits = PackSearch.search(icons, state.packageName, state.appName, q)
                 val rows = PackSearch.searchRows(hits, q, unfolded)
-                GridRows(rows, hits.size, hits.sumOf { it.icon.components.size })
+                GridRows(rows, hits.size, hits.sumOf { it.icon.components.size }, q, unfolded)
             }
         }
         TraceLogger.d(IconPackEngine.PERF_TAG, "rows q='${q.take(24)}' ${result?.rows?.size} rows in ${System.currentTimeMillis() - t0}ms")
     }
     val visible = result
-    // 定位：滚到选中图标第一次出现的那一行；在屏幕上就把读屏焦点移过去
+    // 定位：滚到选中图标第一次出现的那一行；在屏幕上就把读屏焦点移过去。
+    // 手上的结果还是按上一个查询词算的就先等（定位请求留着，这一份到了再定位）——搜索结果换成浏览分段之后行的位置全变，
+    // 拿旧结果算要么滚错要么找不到，找不到还把请求消耗掉，点了跟没点一样（审查 P2，2027-01-02；决定在 PackSearch.locateIndex，有单测）
     var targetIndex by remember { mutableIntStateOf(-1) }
     LaunchedEffect(visible, locate, choice) {
         if (visible == null || !locate) return@LaunchedEffect
-        val index = PackSearch.indexOf(visible.rows, choice?.drawable)
+        val index = PackSearch.locateIndex(visible.rows, visible.query, visible.unfolded, query, unfolded, choice?.drawable)
+        if (index == PackSearch.LOCATE_WAIT) return@LaunchedEffect
         if (index >= 0) {
             targetIndex = index
             grid.scrollToItem(index)

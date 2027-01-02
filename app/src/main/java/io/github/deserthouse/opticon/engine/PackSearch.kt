@@ -170,6 +170,43 @@ internal object PackSearch {
         return rows.indexOfFirst { it is GridRow.Icon && it.icon.drawableName == drawable }
     }
 
+    /** [locateIndex] 的「先等」：手上的结果不是按当前输入算的，定位请求留着，等一致的那一份到了再算。 */
+    const val LOCATE_WAIT = -2
+
+    /**
+     * 定位这一刻的决定：rows 是按（rowsQuery, rowsUnfolded）算出来的，和当前输入不一致就不能拿它算位置——
+     * 搜索结果与浏览分段的行位置完全不同，拿旧结果算要么滚错要么找不到，找不到还把请求消耗掉。
+     * 一致时同 [indexOf]（找不到 -1）；不一致返回 [LOCATE_WAIT]，调用方不消耗定位请求。
+     */
+    fun locateIndex(
+        rows: List<GridRow>, rowsQuery: String, rowsUnfolded: Boolean,
+        query: String, unfolded: Boolean, drawable: String?
+    ): Int {
+        if (rowsQuery != query || rowsUnfolded != unfolded) return LOCATE_WAIT
+        return indexOf(rows, drawable)
+    }
+
+    /** [catalogueProblem] 的几种结局。[NONE] = 没有问题要说（还在读），界面画加载圈。 */
+    enum class CatalogueProblem { NONE, NO_PACKS, CHOOSE_PACK, PACK_UNAVAILABLE, READ_FAILED, EMPTY }
+
+    /**
+     * 网格画不出图标时该说哪一句。包列表或当前包的目录还在读（packs == null、或包在而目录没读完）返回 [CatalogueProblem.NONE]——
+     * 「读不出来」是目录读完了得到 null（[icons] == null 且 [catalogueLoaded]），两者不能混：混了的话每次打开都要先闪一下
+     * 「无法读取图标包」加「重新检测」（批 5 独立审查 P1，2027-01-02）。
+     */
+    fun catalogueProblem(
+        packs: List<*>?, pkg: String?, activePresent: Boolean, catalogueLoaded: Boolean, icons: List<PackIcon>?
+    ): CatalogueProblem = when {
+        packs == null -> CatalogueProblem.NONE
+        packs.isEmpty() -> CatalogueProblem.NO_PACKS
+        pkg == null -> CatalogueProblem.CHOOSE_PACK
+        !activePresent -> CatalogueProblem.PACK_UNAVAILABLE
+        !catalogueLoaded -> CatalogueProblem.NONE
+        icons == null -> CatalogueProblem.READ_FAILED
+        icons.isEmpty() -> CatalogueProblem.EMPTY
+        else -> CatalogueProblem.NONE
+    }
+
     /**
      * 没有已保存的包时默认选哪个：只装了一个就用它；只有一个包直接给本应用配了图标、而且它还装着，就用它；
      * 其余不替用户选（先出选包面板）。已保存的包（哪怕现在不可用）由调用方直接沿用，不经过这里。

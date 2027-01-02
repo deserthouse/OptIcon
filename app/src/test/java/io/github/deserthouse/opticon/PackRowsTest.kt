@@ -115,6 +115,44 @@ class PackRowsTest {
     }
 
     @Test
+    fun `locate waits while the rows on hand were built from another query or fold state`() {
+        val other = "com.other"
+        val icons = aggregatePackIcons(listOf(
+            PackIconEntry("ComponentInfo{$other/.Main}", other, "alpha"),
+            PackIconEntry("ComponentInfo{$other/.Main}", other, "beta")
+        ))
+        val browse = PackSearch.browseRows(PackSearch.browse(PackCatalogue(icons, emptyList(), 0), pkg, label))
+        val search = PackSearch.searchRows(PackSearch.search(icons, pkg, label, "bet"), "bet", false)
+        // 同一枚图标在搜索结果里是第 1 行、在浏览分段里是第 2 行：拿旧结果算位置会滚错
+        assertEquals(1, PackSearch.indexOf(search, "beta"))
+        assertEquals(2, PackSearch.indexOf(browse, "beta"))
+        // 输入已经清空、手上的还是搜索结果：先等，不消耗定位请求
+        assertEquals(PackSearch.LOCATE_WAIT, PackSearch.locateIndex(search, "bet", false, "", false, "beta"))
+        // 展开状态变了同样先等（折叠行换成标题加图标，后面的行都挪位）
+        assertEquals(PackSearch.LOCATE_WAIT, PackSearch.locateIndex(browse, "", false, "", true, "beta"))
+        assertEquals(PackSearch.LOCATE_WAIT, PackSearch.locateIndex(browse, "", true, "", false, "beta"))
+        // 一致的那一份到了：按它算；这一份里没有就是没有（-1，不是等）
+        assertEquals(2, PackSearch.locateIndex(browse, "", false, "", false, "beta"))
+        assertEquals(-1, PackSearch.locateIndex(browse, "", false, "", false, "moon"))
+        assertEquals(-1, PackSearch.locateIndex(browse, "", false, "", false, null))
+    }
+
+    @Test
+    fun `catalogue problem - still reading is not the same as unreadable`() {
+        val one = listOf("a")
+        // 包列表还在读 / 当前包的目录还在读：没有问题要说（界面画加载圈）——批 5 独立审查 P1：这两支曾掉进「读不出来」
+        assertEquals(PackSearch.CatalogueProblem.NONE, PackSearch.catalogueProblem(null, null, false, false, null))
+        assertEquals(PackSearch.CatalogueProblem.NONE, PackSearch.catalogueProblem(one, "a", true, false, null))
+        assertEquals(PackSearch.CatalogueProblem.NO_PACKS, PackSearch.catalogueProblem(emptyList<Any>(), null, false, false, null))
+        assertEquals(PackSearch.CatalogueProblem.CHOOSE_PACK, PackSearch.catalogueProblem(listOf("a", "b"), null, false, false, null))
+        assertEquals(PackSearch.CatalogueProblem.PACK_UNAVAILABLE, PackSearch.catalogueProblem(one, "gone", false, false, null))
+        // 目录读完了、得到 null：才是「读不出来」；读出来是空的：没有图标
+        assertEquals(PackSearch.CatalogueProblem.READ_FAILED, PackSearch.catalogueProblem(one, "a", true, true, null))
+        assertEquals(PackSearch.CatalogueProblem.EMPTY, PackSearch.catalogueProblem(one, "a", true, true, emptyList()))
+        assertEquals(PackSearch.CatalogueProblem.NONE, PackSearch.catalogueProblem(one, "a", true, true, listOf(PackIcon("gear", emptyList()))))
+    }
+
+    @Test
     fun `default pack - the only one, or the only one with a direct match, otherwise none`() {
         assertEquals("a", PackSearch.defaultPack(listOf("a"), emptySet()))
         assertEquals("b", PackSearch.defaultPack(listOf("a", "b", "c"), setOf("b")))
