@@ -890,9 +890,10 @@ W_MANUAL=io.suite.manual; W_PICP=io.suite.picp   # 不存在的包：只为造�
 SDK_DIR=$(sed -n 's/^sdk.dir=//p' "$ROOT/local.properties" | tr -d '\r' | sed 's/\\:/:/')
 command -v cygpath >/dev/null 2>&1 && SDK_DIR="$(cygpath -u "$SDK_DIR")"
 AAPT2=$(ls "$SDK_DIR"/build-tools/*/aapt2.exe 2>/dev/null | sort -V | tail -1)
-theme_packs() {  # 应答图标包类别（与应用同一口径：com.novalauncher.THEME / org.adw.launcher.THEMES）的包名，去重排序
-  { as cmd package query-activities --brief -c com.novalauncher.THEME 2>/dev/null
-    as cmd package query-activities --brief -c org.adw.launcher.THEMES 2>/dev/null; } | tr -d '\r' \
+theme_packs() {  # 应答图标包 action（与应用同一口径：Intent(action) 的 com.novalauncher.THEME / org.adw.launcher.THEMES）的包名，去重排序。
+                # 是 action 不是 category——写成 -c 一律答空（2027-01-02 诊断轮 d1）
+  { as cmd package query-activities --brief -a com.novalauncher.THEME 2>/dev/null
+    as cmd package query-activities --brief -a org.adw.launcher.THEMES 2>/dev/null; } | tr -d '\r' \
     | grep -oE '^ *[A-Za-z0-9_.]+/' | tr -d ' /' | sort -u
 }
 W_EXTRA_PACKS=""
