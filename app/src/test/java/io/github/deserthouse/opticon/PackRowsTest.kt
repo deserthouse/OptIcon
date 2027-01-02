@@ -76,6 +76,12 @@ class PackRowsTest {
         assertTrue(byPackage.filterIsInstance<GridRow.Folded>().isEmpty())
         assertEquals(1, icons(byPackage).size)
         assertEquals(listOf(SectionLabel.EXACT to 1), heads(byPackage))
+        // 带点的标识符 + 别的组也有结果：组件匹配照样直接展开
+        val widgetIcons = listOf(icon("gear", "$pkg/.SettingsActivity"), icon("widget", "$pkg.widget/.Main"))
+        val withWidget = PackSearch.searchRows(PackSearch.search(widgetIcons, pkg, label, "com.android.settings"), "com.android.settings", false)
+        assertEquals(listOf(SectionLabel.EXACT to 1, SectionLabel.COMPONENT to 1), heads(withWidget))
+        assertTrue(withWidget.filterIsInstance<GridRow.Folded>().isEmpty())
+        assertEquals(2, icons(withWidget).size)
         // 只有一组组件匹配（查询词没有点）：没别的可看，不折
         val only = PackSearch.searchRows(PackSearch.search(icons, pkg, label, "activity"), "activity", false)
         assertEquals(listOf(SectionLabel.COMPONENT to 1), heads(only))

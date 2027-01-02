@@ -79,6 +79,15 @@ class PackSearchTest {
     }
 
     @Test
+    fun `a query that contains the app's name counts as being about this app`() {
+        val icons = listOf(icon("settings_gear", "com.foo/.Main"), icon("plum", "com.x/.Main"))
+        // mysettingsapp 不是应用名、也不在包名里，但含着应用名：名称相近的图标算 APP，不是「更多组件匹配」
+        val h = hits(icons, "mysettingsapp")
+        assertEquals(listOf("settings_gear"), names(h))
+        assertEquals(listOf(HitKind.APP), h.map { it.kind })
+    }
+
+    @Test
     fun `the APP group needs a query of three characters or more that is about this app`() {
         val icons = listOf(icon("settings_act", "com.foo/.ActivityMain"), icon("gear", "$pkg/.SettingsActivity"))
         // activity 不在应用名里：名称相近、又只有 component 命中 → 折叠组，不进 APP

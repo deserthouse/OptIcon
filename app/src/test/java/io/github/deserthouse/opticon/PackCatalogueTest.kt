@@ -4,6 +4,7 @@ import io.github.deserthouse.opticon.engine.IconPackEngine.PackIconEntry
 import io.github.deserthouse.opticon.engine.IconPackEngine.PackIcon
 import io.github.deserthouse.opticon.engine.IconPackEngine.PackOverview
 import io.github.deserthouse.opticon.engine.IconPackEngine.buildCatalogue
+import io.github.deserthouse.opticon.engine.IconPackEngine.matchIn
 import io.github.deserthouse.opticon.engine.IconPackEngine.overviewOf
 import io.github.deserthouse.opticon.engine.IconPackEngine.readAppFilter
 import io.github.deserthouse.opticon.engine.IconPackEngine.readCategoryXml
@@ -191,6 +192,22 @@ class PackCatalogueTest {
         assertEquals(0, c.unresolved)
         assertEquals(listOf("ghost", "real"), c.categories.single().iconNames)
         assertEquals(listOf("C"), c.icons.first { it.drawableName == "ghost" }.categories)
+    }
+
+    @Test
+    fun `automatic matching takes the first entry for the app and stops reading there`() {
+        val e = listOf(
+            PackIconEntry("ComponentInfo{com.a/.A}", "com.a", "one"),
+            PackIconEntry("ComponentInfo{com.b/.B}", "com.b", "two"),
+            PackIconEntry("ComponentInfo{com.b/.C}", "com.b", "three")
+        )
+        assertEquals("two", matchIn(e.asSequence(), "com.b"))
+        assertNull(matchIn(e.asSequence(), "com.z"))
+        // 边读边找：找到那一条就不再往下取（自动选图不用读完整个 appfilter）
+        var pulled = 0
+        val lazy = e.asSequence().map { pulled++; it }
+        assertEquals("two", matchIn(lazy, "com.b"))
+        assertEquals(2, pulled)
     }
 
     @Test
