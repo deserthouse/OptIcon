@@ -890,6 +890,36 @@ W_MANUAL=io.suite.manual; W_PICP=io.suite.picp   # 不存在的包：只为造�
 SDK_DIR=$(sed -n 's/^sdk.dir=//p' "$ROOT/local.properties" | tr -d '\r' | sed 's/\\:/:/')
 command -v cygpath >/dev/null 2>&1 && SDK_DIR="$(cygpath -u "$SDK_DIR")"
 AAPT2=$(ls "$SDK_DIR"/build-tools/*/aapt2.exe 2>/dev/null | sort -V | tail -1)
+theme_packs() {  # 应答图标包类别（与应用同一口径：com.novalauncher.THEME / org.adw.launcher.THEMES）的包名，去重排序
+  { as cmd package query-activities --brief -c com.novalauncher.THEME 2>/dev/null
+    as cmd package query-activities --brief -c org.adw.launcher.THEMES 2>/dev/null; } | tr -d '\r' \
+    | grep -oE '^ *[A-Za-z0-9_.]+/' | tr -d ' /' | sort -u
+}
+W_EXTRA_PACKS=""
+w_single_pack() {  # 只留 W_PACK_PKG 一个图标包：别的先把安装包拉到报告目录再卸掉（收尾 w_restore_packs 装回）。
+                   # 枚举里得先有 W_PACK_PKG——没有就是查询口径不对（仪器没对上），这时不动任何包
+  local p apk
+  W_EXTRA_PACKS=""
+  theme_packs | grep -qx "$W_PACK_PKG" || { note "只留一个图标包：枚举里没有 ${W_PACK}，查询口径不对，没动任何包" "$(theme_packs | tr '\n' ' ')"; return 1; }
+  for p in $(theme_packs); do
+    [ "$p" = "$W_PACK_PKG" ] && continue
+    if [ ! -s "$OUT/extra-packs/$p.apk" ]; then
+      mkdir -p "$OUT/extra-packs"
+      apk=$(as pm path "$p" | tr -d '\r' | sed 's/^package://' | head -1)
+      [ -n "$apk" ] && pull_root "$apk" "$OUT/extra-packs/$p.apk" || { note "只留一个图标包：拉不到 ${p} 的安装包，没卸它"; continue; }
+    fi
+    as pm uninstall "$p" 2>/dev/null | tr -d '\r' | grep -q Success && W_EXTRA_PACKS="$W_EXTRA_PACKS $p" || note "只留一个图标包：卸不掉 $p"
+  done
+  [ -z "$W_EXTRA_PACKS" ] || note "只留一个图标包：卸掉了" "${W_EXTRA_PACKS# }（安装包在 extra-packs/，收尾装回）"
+  [ "$(theme_packs)" = "$W_PACK_PKG" ]
+}
+w_restore_packs() {  # 收尾：把 w_single_pack 卸掉的包装回去，逐个核对
+  local p
+  for p in ${W_EXTRA_PACKS:-}; do
+    adb -s "$S" install -r "$OUT/extra-packs/$p.apk" >/dev/null 2>&1
+    check "还原：图标包 ${p} 已装回" as pm path "$p"
+  done
+}
 
 ui_text() { python "$DIR/uinode.py" text "$OUT/_ui.xml" "$1" 2>/dev/null; }   # 最近一次界面树里第一段整体匹配正则的文字
 wait_text() {  # wait_text "正则" [超时秒] → 那段文字出现时输出它；超时非零
@@ -1209,6 +1239,10 @@ d20() {  # 图标包浏览（批 W4；批 5 改）：一个图标一格，按 co
          # 顶栏写明为哪个应用选图标、没有换来源的下拉，只装了一个包时默认就选它。已知答案从包里的 appfilter + xml/drawable + 资源表数出来
   local st
   check "D20 前提：设备上装着图标包 ${W_PACK}" as pm path "$W_PACK_PKG"
+  # 批 5：默认选包的规则是「只有一个包 / 只有一个包直接适配才替用户选，否则先出选包面板」。这台镜像的基线里装着三个包
+  # （Arcticons Black、Lawnicons、Pure Icon Pack——2027-01-02 设备轮 m3 抓到），旧版那条「只装了一个图标包时默认选它」一直靠
+  # Arcticons 排第一空过。前提由场景自己造、自己核对：别的包卸掉（安装包先拉下来），收尾装回
+  check "D20 前提：只留一个图标包（别的卸掉，收尾装回）" w_single_pack || note "D20 设备上的图标包" "$(theme_packs | tr '\n' ' ')"
   check "D20 前提：基线里没有配置 ${W_APP}（场景会删它的烘焙产物）" w_base_ok
   w_known || { check "D20 取已知答案（拉包、aapt2 数目录）" false; return; }
   note "D20 已知答案（appfilter.xml ∪ xml/drawable）" "icons=$icons（只在分类目录里的 $dir_only，解析不到的 $dir_unresolved）mappings=$mappings categories=$categories；别名条目 query=$query → drawable=$drawable（k=$k）"
@@ -1672,6 +1706,7 @@ restore() {
   app_stop
   local_net_off
   picker_restore_display || RESTORE_FAILED=1
+  w_restore_packs   # d20 卸掉的多余图标包装回去（没卸过就不做）
   if [ -s "$OUT/backup/optcon_prefs.xml" ]; then
     prefs_inject "$OUT/backup/optcon_prefs.xml" || { check "还原：偏好文件" false; RESTORE_FAILED=1; }
     check_eq "还原：偏好文件与备份逐字节一致" "$(prefs_cat | sha256sum | cut -c1-64)" "$(tr -d '\r' < "$OUT/backup/optcon_prefs.xml" | sha256sum | cut -c1-64)" || RESTORE_FAILED=1
