@@ -1,6 +1,7 @@
 package io.github.deserthouse.opticon.engine
 
 import android.content.Context
+import android.content.res.XmlResourceParser
 import android.util.LruCache
 import android.content.Intent
 import android.graphics.Bitmap
@@ -123,14 +124,29 @@ object IconPackEngine {
         val name: String?
         /** 当前开始标签的属性值，没有就 null */
         fun attr(name: String): String?
+        /** 当前开始标签的属性当文字用：值是资源引用（`title="@string/…"`）就解析成资源里的文字，解析不了退回原始值 */
+        fun attrText(name: String): String? = attr(name)
         /** 当前文本（TEXT 事件时），别的事件为 null */
         val text: String?
     }
 
-    private class PullParserCursor(private val p: XmlPullParser) : XmlCursor {
+    /** 属性的文字：是资源引用（resId ≠ 0——Pure Icon Pack 的分类标题是 `@0x7f130153` 这种）就查资源表，查不到退回原始值。 */
+    internal fun attrText(raw: String?, resId: Int, resolve: (Int) -> String?): String? {
+        if (resId == 0) return raw
+        return try { resolve(resId) } catch (_: Exception) { null } ?: raw
+    }
+
+    private class PullParserCursor(private val p: XmlPullParser, private val resolve: (Int) -> String? = { null }) : XmlCursor {
         override fun next(): Int = p.next()
         override val name: String? get() = p.name
         override fun attr(name: String): String? = p.getAttributeValue(null, name)
+        override fun attrText(name: String): String? {
+            val rp = p as? XmlResourceParser ?: return attr(name)
+            for (i in 0 until p.attributeCount) {
+                if (p.getAttributeName(i) == name) return attrText(p.getAttributeValue(i), rp.getAttributeResourceValue(i, 0), resolve)
+            }
+            return null
+        }
         override val text: String? get() = p.text
     }
 
@@ -179,7 +195,8 @@ object IconPackEngine {
             when {
                 event == XmlPullParser.START_TAG && c.name == "category" -> {
                     close()   // 同级写法：下一个分类开始，上一个就结束了（它没有自己的结束标签可等）
-                    title = c.attr("title")?.trim().orEmpty()
+                    // 标题可能是资源引用（Pure Icon Pack：`title=@0x7f130153`）：当文字读，不解析的话段标题显示的是「@7f130153」
+                    title = c.attrText("title")?.trim().orEmpty()
                     names = mutableListOf(); seen = HashSet()
                 }
                 event == XmlPullParser.START_TAG && c.name == "item" -> {
@@ -280,7 +297,8 @@ object IconPackEngine {
     private fun readCategories(packRes: android.content.res.Resources, iconPackPkg: String): List<PackCategory> {
         val xmlId = packRes.getIdentifier("drawable", "xml", iconPackPkg)
         if (xmlId != 0) {
-            packRes.getXml(xmlId).use { xml -> return readCategoryXml(PullParserCursor(xml)) }
+            // 编译资源的解析器认得资源引用：分类标题是 `@string/…` 的（Pure Icon Pack）在这里解析成文字
+            packRes.getXml(xmlId).use { xml -> return readCategoryXml(PullParserCursor(xml) { packRes.getString(it) }) }
         }
         return try {
             packRes.assets.open("drawable.xml").use { stream ->

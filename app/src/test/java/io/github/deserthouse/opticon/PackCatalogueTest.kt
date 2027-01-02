@@ -1,5 +1,6 @@
 package io.github.deserthouse.opticon
 
+import io.github.deserthouse.opticon.engine.IconPackEngine
 import io.github.deserthouse.opticon.engine.IconPackEngine.PackIconEntry
 import io.github.deserthouse.opticon.engine.IconPackEngine.PackIcon
 import io.github.deserthouse.opticon.engine.IconPackEngine.PackOverview
@@ -258,5 +259,25 @@ class PackCatalogueTest {
         assertEquals(PackOverview("two", listOf("one", "two", "three")), overviewOf(e, "com.c"))
         assertEquals(PackOverview(null, listOf("one", "two", "three")), overviewOf(e, "com.z"))
         assertEquals(PackOverview(null, emptyList()), overviewOf(emptyList(), "com.c"))
+    }
+
+    @Test
+    fun `attribute text - a resource reference is resolved, and falls back to the raw value`() {
+        // Pure Icon Pack 的分类标题是 `title=@0x7f130153` 这种资源引用（2027-01-02 从设备上拉下来的包里读到的）
+        assertEquals("Bank", IconPackEngine.attrText("@7f130153", 0x7f130153) { "Bank" })
+        assertEquals("@7f130153", IconPackEngine.attrText("@7f130153", 0x7f130153) { null })   // 资源表里没有：退回原始值
+        assertEquals("@7f130153", IconPackEngine.attrText("@7f130153", 0x7f130153) { throw IllegalStateException("x") })
+        assertEquals("Plain", IconPackEngine.attrText("Plain", 0) { throw AssertionError("不是引用不该去查") })
+        assertNull(IconPackEngine.attrText(null, 0) { "x" })
+    }
+
+    @Test
+    fun `category titles that are resource references come out as text`() {
+        val base = FakeXml("""<?xml version="1.0"?><category title="@7f130153"/><item drawable="za_bank"/><category title="Plain"><item drawable="beta"/></category>""")
+        val cursor = object : IconPackEngine.XmlCursor by base {
+            override fun attrText(name: String): String? = base.attr(name)?.let { if (it == "@7f130153") "Bank" else it }
+        }
+        val cats = readCategoryXml(cursor)
+        assertEquals(listOf("Bank" to listOf("za_bank"), "Plain" to listOf("beta")), cats.map { it.title to it.iconNames })
     }
 }
