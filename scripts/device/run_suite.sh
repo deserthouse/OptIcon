@@ -899,25 +899,33 @@ theme_packs() {  # 应答图标包 action（与应用同一口径：Intent(actio
 W_EXTRA_PACKS=""
 w_single_pack() {  # 只留 W_PACK_PKG 一个图标包：别的先把安装包拉到报告目录再卸掉（收尾 w_restore_packs 装回）。
                    # 枚举里得先有 W_PACK_PKG——没有就是查询口径不对（仪器没对上），这时不动任何包
-  local p apk
+  local p apk path size ok
   W_EXTRA_PACKS=""
   theme_packs | grep -qx "$W_PACK_PKG" || { note "只留一个图标包：枚举里没有 ${W_PACK}，查询口径不对，没动任何包" "$(theme_packs | tr '\n' ' ')"; return 1; }
   for p in $(theme_packs); do
     [ "$p" = "$W_PACK_PKG" ] && continue
-    if [ ! -s "$OUT/extra-packs/$p.apk" ]; then
-      mkdir -p "$OUT/extra-packs"
-      apk=$(as pm path "$p" | tr -d '\r' | sed 's/^package://' | head -1)
-      [ -n "$apk" ] && pull_root "$apk" "$OUT/extra-packs/$p.apk" || { note "只留一个图标包：拉不到 ${p} 的安装包，没卸它"; continue; }
+    if [ ! -s "$OUT/extra-packs/$p/base.apk" ]; then
+      # 带拆分包的包（Pure：base + split_*）要全拉下来；exec-out 的管道会截断（m5 拉到过 91 KB 的 Lawnicons）——逐个核对与设备上一样大
+      mkdir -p "$OUT/extra-packs/$p"; ok=1
+      for apk in $(as pm path "$p" | tr -d '\r' | sed 's/^package://'); do
+        path="${apk##*/}"
+        pull_root "$apk" "$OUT/extra-packs/$p/$path" || { ok=0; break; }
+        size=$(su_ "stat -c %s $apk" | tr -d '\r')
+        [ -n "$size" ] && [ "$size" = "$(stat -c %s "$OUT/extra-packs/$p/$path")" ] || { ok=0; break; }
+      done
+      [ "$ok" = 1 ] || { rm -rf "$OUT/extra-packs/$p"; note "只留一个图标包：${p} 的安装包拉得不全，没卸它" "设备上 ${size:-?} 字节、拉下来 $(stat -c %s "$OUT/extra-packs/$p/$path" 2>/dev/null || echo 0) 字节（$path）"; continue; }
     fi
     as pm uninstall "$p" 2>/dev/null | tr -d '\r' | grep -q Success && W_EXTRA_PACKS="$W_EXTRA_PACKS $p" || note "只留一个图标包：卸不掉 $p"
   done
   [ -z "$W_EXTRA_PACKS" ] || note "只留一个图标包：卸掉了" "${W_EXTRA_PACKS# }（安装包在 extra-packs/，收尾装回）"
   [ "$(theme_packs)" = "$W_PACK_PKG" ]
 }
-w_restore_packs() {  # 收尾：把 w_single_pack 卸掉的包装回去，逐个核对
+w_restore_packs() {  # 收尾：把 w_single_pack 卸掉的包装回去（拆分包用 install-multiple），逐个核对
   local p
   for p in ${W_EXTRA_PACKS:-}; do
-    adb -s "$S" install -r "$OUT/extra-packs/$p.apk" >/dev/null 2>&1
+    if ls "$OUT/extra-packs/$p"/*.apk >/dev/null 2>&1; then
+      adb -s "$S" install-multiple -r "$OUT/extra-packs/$p"/*.apk >/dev/null 2>&1
+    fi
     check "还原：图标包 ${p} 已装回" as pm path "$p"
   done
 }
