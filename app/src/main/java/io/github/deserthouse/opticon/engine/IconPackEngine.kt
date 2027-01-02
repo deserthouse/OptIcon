@@ -157,32 +157,40 @@ object IconPackEngine {
         entries.firstOrNull { it.componentPackage == targetPkg }?.drawableName
 
     /**
-     * 分类目录（xml/drawable，或 assets/drawable.xml）→ 分类列表：`<category title="…">` 里的 `<item>资源名</item>`。
-     * 一类里重复的名字只留第一个；没有标题的分类用空串（界面按「未分类」显示）；没有 `<item>` 的分类丢弃。
+     * 分类目录（xml/drawable，或 assets/drawable.xml）→ 分类列表。条目属于它前面最近的那个 `<category title="…">`，两种写法都认：
+     * 嵌套（`<category title="…"><item>…</item></category>`，条目写在分类里面）与同级（`<category title="…"/>` 之后跟着它的
+     * `<item drawable="…"/>`——Arcticons、Delta 这些包是这么写的；2027-01-02 设备上抓到只认嵌套时 Arcticons 的目录解析出 0 个名字）。
+     * 资源名写在文本里或 `drawable` 属性里都认。一类里重复的名字只留第一个；第一个分类之前的条目归「未分类」（标题为空串）；
+     * 没有 `<item>` 的分类丢弃。
      */
     internal fun readCategoryXml(c: XmlCursor): List<PackCategory> {
         val result = mutableListOf<PackCategory>()
         var title: String? = null
-        var names: MutableList<String>? = null
+        var names: MutableList<String>? = null   // 当前分类的名字；null = 手上没有没收好的分类
+        fun close() {
+            val n = names ?: return
+            if (n.isNotEmpty()) result.add(PackCategory(title.orEmpty(), n))
+            title = null; names = null
+        }
         var event = c.next()
         while (event != XmlPullParser.END_DOCUMENT) {
             when {
                 event == XmlPullParser.START_TAG && c.name == "category" -> {
+                    close()   // 同级写法：下一个分类开始，上一个就结束了（它没有自己的结束标签可等）
                     title = c.attr("title")?.trim().orEmpty()
                     names = mutableListOf()
                 }
-                event == XmlPullParser.START_TAG && c.name == "item" && names != null -> {
-                    // 资源名写在文本里（Lawnchair 等的约定）；个别包写成 drawable 属性
+                event == XmlPullParser.START_TAG && c.name == "item" -> {
+                    val n = names ?: mutableListOf<String>().also { names = it }   // 第一个分类之前的条目：未分类
                     val text = c.attr("drawable") ?: readText(c)
-                    if (text.isNotEmpty() && text !in names) names.add(text)
+                    if (text.isNotEmpty() && text !in n) n.add(text)
                 }
-                event == XmlPullParser.END_TAG && c.name == "category" && names != null -> {
-                    if (names.isNotEmpty()) result.add(PackCategory(title.orEmpty(), names))
-                    title = null; names = null
-                }
+                event == XmlPullParser.END_TAG && c.name == "category" && names?.isNotEmpty() == true -> close()   // 嵌套写法：装着条目的分类到头了
+                // 自闭合的分类（`<category title="…"/>`）到结束标签时还空着：它的条目在后面同级排着，不在这里收
             }
             event = c.next()
         }
+        close()
         return result
     }
 

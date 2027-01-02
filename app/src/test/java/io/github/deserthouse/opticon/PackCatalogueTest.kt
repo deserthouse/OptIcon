@@ -111,6 +111,42 @@ class PackCatalogueTest {
     }
 
     @Test
+    fun `category xml accepts the flat layout real packs use - a self-closing category followed by its items`() {
+        // Arcticons Black / Delta 的 drawable.xml：分类是自闭合的，条目跟在后面同级排着，名字写在 drawable 属性里（2027-01-02 设备上抓到）
+        val xml = """
+            <version>1</version>
+            <category title="New"/>
+            <item drawable="_750g"/>
+            <item drawable="abimobil"/>
+            <item drawable="abimobil"/>
+            <category title="Communication"/>
+            <item drawable="whatsapp"/>
+            <item>telegram</item>
+        """.trimIndent()
+        val cats = readCategoryXml(FakeXml(xml))
+        assertEquals(listOf("New", "Communication"), cats.map { it.title })
+        assertEquals(listOf("_750g", "abimobil"), cats[0].iconNames)
+        assertEquals(listOf("whatsapp", "telegram"), cats[1].iconNames)
+    }
+
+    @Test
+    fun `category xml puts items before the first category under an empty title, and drops a flat category with no items`() {
+        val xml = """
+            <category title="Empty"/>
+            <category title="Later"/>
+            <item drawable="x"/>
+        """.trimIndent()
+        val cats = readCategoryXml(FakeXml(xml))
+        // Empty 后面紧跟着另一个分类：没有条目，丢弃；Later 带着它后面的条目
+        assertEquals(listOf("Later"), cats.map { it.title })
+        assertEquals(listOf("x"), cats[0].iconNames)
+        val stray = readCategoryXml(FakeXml("<item drawable=\"orphan\"/><category title=\"A\"/><item drawable=\"x\"/>"))
+        assertEquals(listOf("", "A"), stray.map { it.title })
+        assertEquals(listOf("orphan"), stray[0].iconNames)
+        assertEquals(listOf("x"), stray[1].iconNames)
+    }
+
+    @Test
     fun `mapped icons stay even when their resource cannot be resolved`() {
         val entries = listOf(PackIconEntry("ComponentInfo{com.a/.A}", "com.a", "ghost"))
         val cats = listOf(io.github.deserthouse.opticon.engine.IconPackEngine.PackCategory("C", listOf("real")))
