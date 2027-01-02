@@ -118,7 +118,7 @@ import kotlinx.coroutines.withContext
 private data class Catalogue(val value: PackCatalogue?)
 private data class Preview(val choice: PackChoice, val original: Bitmap?, val glyph: Bitmap?, val rejected: Boolean)
 
-/** 网格这一刻的行，连同计数行要的数：命中数（折叠着的也算）、显示出来的图标带的映射数 */
+/** 网格这一刻的行，连同计数行要的数：命中数与它们带的映射数（折叠着的也算——计数行说的是命中了多少，不是画了多少） */
 private data class GridRows(val rows: List<GridRow>, val hits: Int, val mappings: Int)
 
 @Composable
@@ -484,7 +484,7 @@ private fun PackGrid(
             else {
                 val hits = PackSearch.search(icons, state.packageName, state.appName, q)
                 val rows = PackSearch.searchRows(hits, q, unfolded)
-                GridRows(rows, hits.size, rows.filterIsInstance<GridRow.Icon>().sumOf { it.icon.components.size })
+                GridRows(rows, hits.size, hits.sumOf { it.icon.components.size })
             }
         }
         TraceLogger.d(IconPackEngine.PERF_TAG, "rows q='${q.take(24)}' ${result?.rows?.size} rows in ${System.currentTimeMillis() - t0}ms")
