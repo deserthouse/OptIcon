@@ -6,7 +6,7 @@
 输出一行（供 eval）：
   icons=<图标数> mappings=<映射数> query=<查询词> drawable=<图标名> k=<它的映射数>
   dir_only=<只在分类目录里的图标数> dir_unresolved=<分类目录里解析不到资源、也没映射的名字数>
-  categories=<分类数> first_category=<第一个分类的标题（带 shell 引号）> first_count=<它的图标数>
+  categories=<分类数>
   fold_n=<查询 settings 时「更多组件匹配」一组的枚数> settings_n=<查询 settings 的命中总数>
   similar_n=<「名称相近」一段的枚数（名字里含本应用的名或包名的最后一段）>
 
@@ -20,7 +20,6 @@
 """
 import io
 import re
-import shlex
 import sys
 
 
@@ -167,7 +166,6 @@ def main():
     f_names = set(by_drawable)
     dir_only = dir_unresolved = 0
     categories = 0
-    first_category = first_count = ""
     extra_names = []
     union = set(f_names)
     if len(sys.argv) > 4:
@@ -181,20 +179,17 @@ def main():
         dir_only = len(resolvable - f_names)
         dir_unresolved = len(dir_names - resources - f_names)
         extra_names = sorted(resolvable - f_names)
-        for title, names in cats:
-            kept = [n for n in names if n in union]
-            if kept:
+        for _, names in cats:
+            if any(n in union for n in names):
                 categories += 1
-                if not first_category:
-                    first_category, first_count = title, len(kept)
     icons, mappings = len(union), sum(len(c) for c in by_drawable.values())
     query, drawable, k = pick_query(by_drawable, extra_names, target_pkg, app_label)
     print("icons=%d mappings=%d query=%s drawable=%s k=%d dir_only=%d dir_unresolved=%d categories=%d "
-          "first_category=%s first_count=%s fold_n=%d settings_n=%d similar_n=%d" % (
+          "fold_n=%d settings_n=%d similar_n=%d" % (
               icons, mappings, query, drawable, k, dir_only, dir_unresolved, categories,
-                  shlex.quote(first_category), first_count, fold_count(by_drawable, "settings"),
-              hits(by_drawable, union, "settings"),
-              len(similar(set(union), by_drawable, target_pkg, app_label))))
+              fold_count(by_drawable, "settings"), hits(by_drawable, union, "settings"),
+              len(similar(union, by_drawable, target_pkg, app_label))))
+    return 0 if query else 3
 
 
 def similar(union, by_drawable, target_pkg, app_label):
@@ -205,7 +200,6 @@ def similar(union, by_drawable, target_pkg, app_label):
     return sorted(d for d in union
                   if not any(c.startswith("ComponentInfo{" + target_pkg + "/") for c in by_drawable.get(d, []))
                   and any(h in d.lower() for h in hints))
-    return 0 if query else 3
 
 
 if __name__ == "__main__":

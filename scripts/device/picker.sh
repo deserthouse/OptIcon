@@ -95,6 +95,7 @@ picker_sections() {  # 批 5：分段、「更多组件匹配」折叠、选包�
   check "D31 图标包页没有换来源的下拉标题" no_node "Choose asset" || return 1
   # 分段：名字里带本应用提示词的排在最前（「名称相近」），标题带数量、独占一行
   check "D31 空查询第一段是「名称相近」，数量 = 已知答案" node_xy "Similar names · $similar_n" || return 1
+  check "D31 网格里最靠上的段标题就是「名称相近」" python "$DIR/uinode.py" firstheading "$OUT/_ui.xml" "Similar names · $similar_n"
   check "D31 段标题独占一行、只占一行" python "$DIR/uinode.py" headerrow "$OUT/_ui.xml" "Similar names · $similar_n"
   shot d31-01-sections
   # 折叠：查询词同时命中别的组与「组件匹配」时，「更多组件匹配」默认折成一行（在名称匹配那一组之后，要往下滚）
@@ -189,7 +190,12 @@ picker_short() {
   shot d30-01-sources
   # 批 5：只装了一个图标包时默认就选它；顶栏写明为哪个应用选图标
   tap_node "Icon pack" && wait_node "Search icons" 0 60 >/dev/null || return 1
-  check "D30 顶栏写明为哪个应用选图标（2 倍字体下文字仍完整）" node_xy "Pick an icon for $W_APP"
+  # 界面树里的文字是截断之前的那一句（AGENTS.md，2026-12-12）：这条只核对「标题在、写的是哪个应用」；截没截靠截图与下面的几何断言
+  check "D30 顶栏写明为哪个应用选图标" node_xy "Pick an icon for $W_APP"
+  # 几何：标题的高度不超过同屏一行正文（搜索框的占位文字）的 2.5 倍——两行与三行之间；不依赖字体缩放曲线与密度的具体数
+  tb=$(python "$DIR/nodebox.py" box "$OUT/_ui.xml" "Pick an icon for.*"); read -r _ t _ b <<< "$tb"
+  lb=$(python "$DIR/nodebox.py" box "$OUT/_ui.xml" "Search icons"); read -r _ lt _ lb <<< "$lb"
+  check "D30（2 倍字体、短屏）顶栏标题不超过两行（与同屏一行正文比）" test -n "${b:-}${t:-}${lb:-}${lt:-}" -a $(( (b - t) * 10 )) -le $(( (lb - lt) * 25 ))
   shot d30-02-grid
   check_eq "D30 未选择时不可应用" "$(python "$DIR/uinode.py" enabled "$OUT/_ui.xml" Apply)" false || return 1
   tap_node "Search icons" || return 1

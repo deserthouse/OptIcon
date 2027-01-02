@@ -5,6 +5,7 @@
   python uinode.py enabled <ui.xml> <文字>       这段文字所在的控件能不能点 → 输出 true / false（没有这个节点退出 2）。
                                                  按钮里的文字节点自己永远是可用的；不可用记在它外面那层
                                                  clickable=true 的节点上（这台设备写成 enable="false"）
+  python uinode.py firstheading <ui.xml> <标题文字> 选图网格里最靠上的那个段标题（文字形如「… · 12」）必须是它 → 输出 ok；不是时输出实际那个，退出 1
   python uinode.py headerrow <ui.xml> <标题文字> 选图网格的段标题：占满一行（宽度不小于最右沿的 60%——一排三格时一格约 30%）、
                                                  只占一行（高度不超过 70px）→ 输出 "ok 宽 高"；不满足时输出原因，退出 1
   python uinode.py gridheader <ui.xml> <标题文字> 底部弹层里网格的分组标题：这一行里没有格子（标题占满整行）、
@@ -56,6 +57,21 @@ def cmd_enabled(xml, text):
             print("true" if state(cur if cur is not None else n) else "false")
             return 0
     return 2
+
+
+def cmd_firstheading(xml, title):
+    rx = re.compile(r".+ · \d+")
+    heads = [n for n in nodes(xml) if rx.fullmatch(n["text"]) or rx.fullmatch(n["desc"])]
+    if not heads:
+        print("no section heading on screen")
+        return 1
+    first = min(heads, key=lambda n: n["t"])
+    got = first["text"] or first["desc"]
+    if got != title:
+        print("first heading is %r" % got)
+        return 1
+    print("ok")
+    return 0
 
 
 def cmd_headerrow(xml, title):
@@ -127,6 +143,8 @@ def main():
         return cmd_gridheader(s, sys.argv[3])
     if cmd == "headerrow":
         return cmd_headerrow(s, sys.argv[3])
+    if cmd == "firstheading":
+        return cmd_firstheading(s, sys.argv[3])
     print("unknown command: %s" % cmd)
     return 2
 
