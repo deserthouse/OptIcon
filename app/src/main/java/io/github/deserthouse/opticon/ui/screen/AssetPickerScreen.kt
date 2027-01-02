@@ -75,7 +75,7 @@ import kotlinx.coroutines.withContext
 // window. The picker holds a DRAFT selection — cancel changes nothing,
 // Apply commits atomically via ViewModel.applyAssetSelection.
 // Perf measures kept: stable keys, 60ms decode debounce, LruCache,
-// launcher-style ordering (sortPackIcons); one cell per drawable (aggregation upstream, 批 W4).
+// sectioned browse and grouped search (PackSearch, 批 5); one cell per drawable (aggregation upstream, 批 W4).
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -89,7 +89,9 @@ fun AssetPickerScreen(
     initialSub: AssetSubStrategy? = null,
     // OI26-07（2027-01-01）：图标库没同步 / 本地图标读不出来时，从这里去设置页同步。回来时本页的打开态、
     // 选中的分段、详情页的草稿都还在（rememberSaveable + 各自的 ViewModel），索引重新读一遍。
-    onOpenSettings: () -> Unit = {}
+    onOpenSettings: () -> Unit = {},
+    // 批 5：图标包页一个包都没有时的「返回换来源」——回详情页并直接打开来源列表（这一页不放换来源的下拉）
+    onChangeSource: () -> Unit = onDismiss
 ) {
     val context = LocalContext.current
     androidx.activity.compose.BackHandler { onDismiss() }
@@ -117,7 +119,7 @@ fun AssetPickerScreen(
     val pages = rememberSaveableStateHolder()
     pages.SaveableStateProvider(sub.name) {
         if (sub == AssetSubStrategy.ICON_PACK) {
-            IconPackPicker(state, onDismiss, switch) { pack, drawable, revision ->
+            IconPackPicker(state, onDismiss, switch, onChangeSource) { pack, drawable, revision ->
                 onConfirm(sub, pack, drawable, draftPicp, revision)
             }
         } else {
@@ -172,6 +174,8 @@ internal fun PickerLayout(
     onApply: () -> Unit,
     // 外链打不开等提示挂在布局底部（OI26-07）；null = 这一页没有要提示的事
     snackbarHostState: SnackbarHostState? = null,
+    // 批 5：图标包页 switchable = false——标题写明「为 <应用名> 选图标」，不放换来源的下拉（换来源回详情页的来源行）
+    switchable: Boolean = true,
     content: @Composable () -> Unit
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -185,7 +189,7 @@ internal fun PickerLayout(
             IconButton(onClick = onDismiss) {
                 Icon(Icons.Rounded.Close, stringResource(R.string.asset_picker_close))
             }
-            Box(Modifier.weight(1f)) {
+            if (switchable) Box(Modifier.weight(1f)) {
                 Row(
                     Modifier.clip(OptShapes.medium).clickable { menu = true }
                         .heightIn(min = 48.dp).padding(horizontal = 6.dp),
@@ -214,6 +218,14 @@ internal fun PickerLayout(
                             onClick = { menu = false; onSwitch(section) }
                         )
                     }
+                }
+            } else {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.pack_pick_for, state.appName),
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
             TextButton(enabled = canApply && state.iconPacksLoaded, onClick = onApply) {

@@ -35,7 +35,7 @@ mkdir -p "$OUT/backup"
 source "$ROOT/scripts/device/lib.sh"
 
 SERVER_PID=""; PIN_SET=0; PICP_HASH0=""; RESTORE_FAILED=0
-SYSUI_PID0=""; FONT0=""; NIGHT0=""; ACCEL0=""; IME0=""; COOLDOWN0=""; NOTIF_GRANTED0=""; PROXY0=""; MASTER0=""
+SYSUI_PID0=""; FONT0=""; NIGHT0=""; ACCEL0=""; IME0=""; COOLDOWN0=""; NOTIF_GRANTED0=""; PROXY0=""; PROXY_ORIGIN0=""; PROXY_TUNNEL_PORT=""; MASTER0=""
 HAD_MIRROR_PLAIN=0; HAD_MIRROR_CUSTOM=0
 
 # ── 导航 ──
@@ -330,6 +330,7 @@ d6b() {  # 锁屏密码变体：重启后解锁前不工作、解锁后自行恢
   # 那一轮 d6b 的前提检查全是空过的，真正的卡点在后面的「留现场」。整跑要带窗口启动。
   if [ "$(as getprop sys.boot_completed | tr -d '\r')" = "1" ]; then
     check "D6b 重启后开机完成" true
+    ensure_reverse >/dev/null 2>&1 || log "重启之后反向转发没补上（tcp:$PORT${PROXY_TUNNEL_PORT:+ / tcp:$PROXY_TUNNEL_PORT}）"   # 重启会清掉它们
   else
     device_diag "d6b-boot"
     check "D6b 重启后开机完成（200 秒内）" false
@@ -422,16 +423,25 @@ d8() {  # 视觉项的采集与几何断言（2.0 倍字体、贴底软键盘、
   [ "$k" = 1 ] || note "D8 滚到底用的滑动次数" "$k 次${seen:+（见到底）}"
   # 一下滑过了头（惯性把第一项的标题顶出上沿）就小步找回：第一项出屏往回滚，回多了第三项出屏再往下一点。
   # 三项的标题加描述合计约 840px，比键盘上方的可视区（约 950px）矮——放得下，只是位置要对（2027-01-02 批 4 整跑第 2 轮：
-  # 一下滑了约 800px，「ANIP bundle」出屏，断言挂在这里；检查原先只认那一下的结果）。步子 400px / 400ms，最多六个来回。
-  local back n
-  for back in 1 2 3 4 5 6; do
+  # 一下滑了约 800px，「ANIP bundle」出屏，断言挂在这里；检查原先只认那一下的结果）。
+  # 步子必须比「三个标题同时可见」的窗口矮得多：那个窗口只有约 350px（批 4 的通过截图里第三项的标题刚进下沿、第一项的标题离上沿
+  # 约 230px；b5b 的失败截图是列表到底、比它再往下约 350px、第一项刚整个出屏），而 400px / 400ms 的一下带着惯性要挪 500~800px——
+  # 从窗口一侧跨到另一侧，方向跟着翻转，来回荡（批 4 两轮是 6 下、4 下才碰巧落进去；批 5 整跑 b5b 六下没落进去，报告目录
+  # 20270102-142651；按这套几何做的收敛模拟 `tests/batch5-20270102/sim_d8.py`：旧参数约 6% 的情形六下找不回来）。改成
+  # 200px / 1800ms（约 110px/s，低于 50dp/s 的惯性阈值）：不带惯性，一下最多挪 200px，从任何一侧都跳不过整个窗口。
+  # 上限 30 下；连着两下位置没变（到头了）就停，照样按数到的项数判。
+  local back n sig="" prev="" stuck=0
+  for back in $(seq 1 30); do
     n=$(grep -o 'text="PICP zipball"\|text="Legacy JSON"\|text="ANIP bundle"' "$OUT/_ui.xml" | wc -l)
     [ "$n" -eq 3 ] && break
-    if grep -q 'text="ANIP bundle"' "$OUT/_ui.xml"; then as input swipe 540 1200 540 800 400
-    else as input swipe 540 700 540 1100 400; fi
+    prev=$sig; sig=$(grep -o 'text="Legacy JSON"[^>]*bounds="[^"]*"' "$OUT/_ui.xml" | grep -o 'bounds="[^"]*"')
+    if [ -n "$sig" ] && [ "$sig" = "$prev" ]; then stuck=$((stuck + 1)); else stuck=0; fi
+    [ "$stuck" -lt 2 ] || break
+    if grep -q 'text="ANIP bundle"' "$OUT/_ui.xml"; then as input swipe 540 1200 540 1000 1800
+    else as input swipe 540 700 540 900 1800; fi
     sleep 1.5; dump
   done
-  [ "$back" = 1 ] || note "D8 滑过头之后找回用的滑动次数" "$back 次（最后数到 $n 项）"
+  [ "$back" = 1 ] || note "D8 滑过头之后找回用的滑动次数" "$back 次（最后数到 $n 项${stuck:+，位置不再变化}）"
   shot_dialog d8-02b-add-2x-scrolled || true
   check "D8 2.0 倍字体滚动后三个格式选项仍都可见" test "$n" -eq 3
   check "D8 2.0 倍字体下滚动后的行高都不低于 48dp" python "$DIR/radios.py" "$OUT/_ui.xml" "$DENSITY" _min_48
@@ -889,6 +899,45 @@ W_MANUAL=io.suite.manual; W_PICP=io.suite.picp   # 不存在的包：只为造�
 SDK_DIR=$(sed -n 's/^sdk.dir=//p' "$ROOT/local.properties" | tr -d '\r' | sed 's/\\:/:/')
 command -v cygpath >/dev/null 2>&1 && SDK_DIR="$(cygpath -u "$SDK_DIR")"
 AAPT2=$(ls "$SDK_DIR"/build-tools/*/aapt2.exe 2>/dev/null | sort -V | tail -1)
+theme_packs() {  # 应答图标包 action（与应用同一口径：Intent(action) 的 com.novalauncher.THEME / org.adw.launcher.THEMES）的包名，去重排序。
+                # 是 action 不是 category——写成 -c 一律答空（2027-01-02 诊断轮 d1）
+  { as cmd package query-activities --brief -a com.novalauncher.THEME 2>/dev/null
+    as cmd package query-activities --brief -a org.adw.launcher.THEMES 2>/dev/null; } | tr -d '\r' \
+    | grep -oE '^ *[A-Za-z0-9_.]+/' | tr -d ' /' | sort -u
+}
+W_EXTRA_PACKS=""
+w_single_pack() {  # 只留 W_PACK_PKG 一个图标包：别的先把安装包拉到报告目录再卸掉（收尾 w_restore_packs 装回）。
+                   # 枚举里得先有 W_PACK_PKG——没有就是查询口径不对（仪器没对上），这时不动任何包
+  local p apk path size ok
+  W_EXTRA_PACKS=""
+  theme_packs | grep -qx "$W_PACK_PKG" || { note "只留一个图标包：枚举里没有 ${W_PACK}，查询口径不对，没动任何包" "$(theme_packs | tr '\n' ' ')"; return 1; }
+  for p in $(theme_packs); do
+    [ "$p" = "$W_PACK_PKG" ] && continue
+    if [ ! -s "$OUT/extra-packs/$p/base.apk" ]; then
+      # 带拆分包的包（Pure：base + split_*）要全拉下来；exec-out 的管道会截断（m5 拉到过 91 KB 的 Lawnicons）——逐个核对与设备上一样大
+      mkdir -p "$OUT/extra-packs/$p"; ok=1
+      for apk in $(as pm path "$p" | tr -d '\r' | sed 's/^package://'); do
+        path="${apk##*/}"
+        pull_root "$apk" "$OUT/extra-packs/$p/$path" || { ok=0; break; }
+        size=$(su_ "stat -c %s $apk" | tr -d '\r')
+        [ -n "$size" ] && [ "$size" = "$(stat -c %s "$OUT/extra-packs/$p/$path")" ] || { ok=0; break; }
+      done
+      [ "$ok" = 1 ] || { rm -rf "$OUT/extra-packs/$p"; note "只留一个图标包：${p} 的安装包拉得不全，没卸它" "设备上 ${size:-?} 字节、拉下来 $(stat -c %s "$OUT/extra-packs/$p/$path" 2>/dev/null || echo 0) 字节（$path）"; continue; }
+    fi
+    as pm uninstall "$p" 2>/dev/null | tr -d '\r' | grep -q Success && W_EXTRA_PACKS="$W_EXTRA_PACKS $p" || note "只留一个图标包：卸不掉 $p"
+  done
+  [ -z "$W_EXTRA_PACKS" ] || note "只留一个图标包：卸掉了" "${W_EXTRA_PACKS# }（安装包在 extra-packs/，收尾装回）"
+  [ "$(theme_packs)" = "$W_PACK_PKG" ]
+}
+w_restore_packs() {  # 收尾：把 w_single_pack 卸掉的包装回去（拆分包用 install-multiple），逐个核对
+  local p
+  for p in ${W_EXTRA_PACKS:-}; do
+    if ls "$OUT/extra-packs/$p"/*.apk >/dev/null 2>&1; then
+      adb -s "$S" install-multiple -r "$OUT/extra-packs/$p"/*.apk >/dev/null 2>&1
+    fi
+    check "还原：图标包 ${p} 已装回" as pm path "$p"
+  done
+}
 
 ui_text() { python "$DIR/uinode.py" text "$OUT/_ui.xml" "$1" 2>/dev/null; }   # 最近一次界面树里第一段整体匹配正则的文字
 wait_text() {  # wait_text "正则" [超时秒] → 那段文字出现时输出它；超时非零
@@ -1174,35 +1223,74 @@ PY
   SCENARIO_DONE=1
 }
 
-d20() {  # 图标包浏览（批 W4）：一个图标一格，按 component 的别名也搜得到。已知答案从包里的 appfilter.xml 数出来
-  local apk path icons mappings query drawable k st
+w_known() {  # 批 5：图标包目录的已知答案，从设备上装的包里用 aapt2 数出来（映射 ∪ 分类目录里解析得到资源的）。
+                # 结果写进 $OUT/w-known.env，每次调用都重新 source（别的场景可能改过同名变量）；数不出来返回非零
+  local apk path="" rpath="" args=() rc=0
+  # set -u：先给全部变量一个空默认值——数不出来时后面引用的是空值，断言据此如实变红，而不是整个脚本在这里退出
+  icons="" mappings="" query="" drawable="" k="" dir_only="" dir_unresolved="" categories="" fold_n="" settings_n="" similar_n="" W_APPFILTER_PATH=""
+  if [ ! -s "$OUT/w-known.env" ]; then
+    apk=$(as pm path "$W_PACK_PKG" | tr -d '\r' | sed 's/^package://' | head -1)
+    [ -n "$apk" ] && pull_root "$apk" "$OUT/w-pack.apk" || { note "已知答案：取不到图标包的安装包" "$W_PACK_PKG"; return 1; }
+    "$AAPT2" dump resources "$OUT/w-pack.apk" > "$OUT/w-resources.txt" 2>/dev/null || note "已知答案：aapt2 dump resources 失败" ""
+    # 资源在包里的路径可能被混淆（Arcticons Black 里是 res/hAN.xml）：先按资源名查出文件路径
+    path=$(grep -A1 "xml/appfilter$" "$OUT/w-resources.txt" | grep -o "res/[^ ]*\.xml" | head -1)
+    [ -n "$path" ] && "$AAPT2" dump xmltree --file "$path" "$OUT/w-pack.apk" > "$OUT/w-appfilter.txt" 2>/dev/null
+    rpath=$(grep -A1 "xml/drawable$" "$OUT/w-resources.txt" | grep -o "res/[^ ]*\.xml" | head -1)
+    if [ -n "$rpath" ]; then "$AAPT2" dump xmltree --file "$rpath" "$OUT/w-pack.apk" > "$OUT/w-drawable.txt" 2>/dev/null; fi
+    rm -f "$OUT/w-pack.apk"   # 几十 MB 的安装包不留档
+    : > "$OUT/w-known.env"
+    if [ -s "$OUT/w-appfilter.txt" ]; then
+      args=("$OUT/w-appfilter.txt" "$W_APP_PKG" "$W_APP")
+      [ -s "$OUT/w-drawable.txt" ] && args+=("$OUT/w-drawable.txt" "$OUT/w-resources.txt")
+      python "$DIR/packfilter.py" "${args[@]}" > "$OUT/w-known.env" 2>>"$OUT/debug.log"; rc=$?
+      note "已知答案：packfilter 的退出码" "$rc（0 = 数出来了；3 = 没挑出只命中一个图标的查询词，那一项记成没法判断）"
+    else
+      note "已知答案：没读出 appfilter.xml（aapt2 的路径或文件不对）" ""
+    fi
+    printf "W_APPFILTER_PATH='%s'\n" "$path" >> "$OUT/w-known.env"
+    note "已知答案：包里的资源文件" "appfilter=${path:-（没找到）} drawable=${rpath:-（没有分类目录）}"
+  fi
+  . "$OUT/w-known.env"
+  [ -n "$icons" ]
+}
+d20() {  # 图标包浏览（批 W4；批 5 改）：一个图标一格，按 component 的别名也搜得到；目录是映射与分类目录的并集，
+         # 顶栏写明为哪个应用选图标、没有换来源的下拉，只装了一个包时默认就选它。已知答案从包里的 appfilter + xml/drawable + 资源表数出来
+  local st
   check "D20 前提：设备上装着图标包 ${W_PACK}" as pm path "$W_PACK_PKG"
+  # 批 5：默认选包的规则是「只有一个包 / 只有一个包直接适配才替用户选，否则先出选包面板」。这台镜像的基线里装着三个包
+  # （Arcticons Black、Lawnicons、Pure Icon Pack——2027-01-02 设备轮 m3 抓到），旧版那条「只装了一个图标包时默认选它」一直靠
+  # Arcticons 排第一空过。前提由场景自己造、自己核对：别的包卸掉（安装包先拉下来），收尾装回
+  check "D20 前提：只留一个图标包（别的卸掉，收尾装回）" w_single_pack || note "D20 设备上的图标包" "$(theme_packs | tr '\n' ' ')"
   check "D20 前提：基线里没有配置 ${W_APP}（场景会删它的烘焙产物）" w_base_ok
-  apk=$(as pm path "$W_PACK_PKG" | tr -d '\r' | sed 's/^package://' | head -1)
-  pull_root "$apk" "$OUT/w-pack.apk" || { check "D20 取到图标包的安装包" false; return; }
-  # 资源在包里的路径可能被混淆（Arcticons Black 里是 res/hAN.xml）：先按资源名 xml/appfilter 查出文件路径
-  path=$("$AAPT2" dump resources "$OUT/w-pack.apk" 2>/dev/null | grep -A1 "xml/appfilter$" | grep -o "res/[^ ]*\.xml" | head -1)
-  note "D20 appfilter.xml 在包里的路径" "${path:-（没找到）}"
-  check "D20 按资源名 xml/appfilter 找到它在包里的路径" test -n "$path"
-  "$AAPT2" dump xmltree --file "$path" "$OUT/w-pack.apk" > "$OUT/w-appfilter.txt" 2>/dev/null
+  w_known || { check "D20 取已知答案（拉包、aapt2 数目录）" false; return; }
+  note "D20 已知答案（appfilter.xml ∪ xml/drawable）" "icons=$icons（只在分类目录里的 $dir_only，解析不到的 $dir_unresolved）mappings=$mappings categories=$categories；别名条目 query=$query → drawable=$drawable（k=$k）"
+  check "D20 按资源名 xml/appfilter 找到它在包里的路径" test -n "$W_APPFILTER_PATH"
   check "D20 读出包里的 appfilter.xml" test -s "$OUT/w-appfilter.txt"
-  icons=""; mappings=""; query=""; drawable=""; k=0   # set -u：数不出来时后面引用的是空值，不是未定义的变量
-  eval "$(python "$DIR/packfilter.py" "$OUT/w-appfilter.txt" "$W_APP_PKG" "$W_APP")"
-  note "D20 已知答案（appfilter.xml）" "icons=$icons mappings=$mappings；别名条目 query=$query → drawable=$drawable（k=$k）"
-  rm -f "$OUT/w-pack.apk"   # 几十 MB 的安装包不留档
   open_detail "$W_APP" || { check "D20 打开 ${W_APP} 的详情页" false; return; }
   detail_switch on
   tap_node "Current source" || { check "D20 详情页上有「Current source」" false; leave_discard; w_cleanup; return; }
   sleep 2
   scroll_to_node "Icon pack" && tap_node "Icon pack" || { check "D20 来源列表里有「Icon pack」" false; save_logs d20-failed; w_cleanup; return; }
-  wait_node "Choose asset" 0 15 >/dev/null || { check "D20 进入素材选择器" false; w_cleanup; return; }
-  tap_node "Select an icon pack" || { check "D20 选择器里有图标包的下拉框" false; shot d20-00-no-dropdown; w_cleanup; return; }
-  sleep 2
-  tap_node "$W_PACK" || { check "D20 下拉列表里有 ${W_PACK}" false; shot d20-00-dropdown; w_cleanup; return; }
+  # 批 5：图标包页的顶栏写明为哪个应用选图标，没有换来源的下拉；只装了一个图标包时默认就选它
+  # 等到当前包那一行出现再判：顶栏先画出来，包列表读到之后才有这一行——只等顶栏的那一份界面树里还没有它
+  # （批 5 整跑 b5c：16:54:40 顶栏在、这一行还没画出来，默认选包被误判成没生效；三秒后计数行就对上了）
+  wait_node "$W_PACK" 0 30 >/dev/null || { check "D20 顶栏写明「Pick an icon for ${W_APP}」、当前包那一行出现" false; shot d20-00-no-title; save_logs d20-failed; w_cleanup; return; }
+  check "D20 顶栏写明「Pick an icon for ${W_APP}」" node_xy "Pick an icon for $W_APP"
+  check "D20 图标包页没有换来源的下拉标题" no_node "Choose asset"
+  check "D20 没有自动弹出选包面板（默认选包生效；面板里的行也写着包名，光找到包名不算）" no_node "Choose an icon pack"
+  check "D20 只装了一个图标包时默认选它（当前包那一行写着包名）" node_xy "$W_PACK"
   st=$(wait_text '[0-9]+ icons . [0-9]+ mappings' 90) || { check "D20 计数行出现" false; save_logs d20-failed; w_cleanup; return; }
   note "D20 计数行" "$st"
   check_eq "D20 图标数 / 映射数 = 已知答案" "$(printf '%s' "$st" | sed 's/^\([0-9]*\) icons . \([0-9]*\) mappings$/\1\/\2/')" "$icons/$mappings"
+  dump
+  check_eq "D20 没有已选图标时不可应用" "$(python "$DIR/uinode.py" enabled "$OUT/_ui.xml" Apply)" false
   shot d20-01-grid
+  # 空查询的分段（批 5）：这个应用不在包里，没有「此应用」一段；名字里带本应用提示词的排在最前（「名称相近」）
+  if [ "$similar_n" -gt 0 ]; then
+    check "D20 第一段是「名称相近」，标题带数量" node_xy "Similar names · $similar_n"
+    check "D20 网格里最靠上的段标题就是「名称相近」" python "$DIR/uinode.py" firstheading "$OUT/_ui.xml" "Similar names · $similar_n"
+    check "D20 段标题独占一行、只占一行" python "$DIR/uinode.py" headerrow "$OUT/_ui.xml" "Similar names · $similar_n"
+  fi
   if [ -z "$query" ]; then
     check "D20 按 component 搜（没从 appfilter 里挑出只命中一个图标的查询词，没法判断）" false
     w_cleanup; return
@@ -1588,7 +1676,20 @@ setup() {
   ACCEL0=$(as settings get system accelerometer_rotation | tr -d '\r'); IME0=$(as settings get secure show_ime_with_hard_keyboard | tr -d '\r')
   COOLDOWN0=$(as settings get global notification_cooldown_enabled | tr -d '\r')
   NOTIF_GRANTED0=$(as dumpsys package "$PKG" | tr -d '\r' | grep -c "POST_NOTIFICATIONS: granted=true")
-  PROXY0=$(as settings get global http_proxy | tr -d '\r')   # 本机源直连 / d13 都会临时去掉代理，还原时按这个写回
+  PROXY0=$(as settings get global http_proxy | tr -d '\r')   # 本机源直连 / d13 都会临时去掉代理（d13 还会把它改写成当时的值）
+  PROXY_ORIGIN0="$PROXY0"   # 开跑前的原值，场景不碰它；还原时按它写回
+  # 上游流量改走 adb 反向转发的隧道（见 lib.sh 的「上游流量的隧道」）：代理的端口取模拟器原来那个全局代理的端口。
+  # 设不上或探测不通就沿用原来的全局代理（记一笔，不判失败）——那是 2027-01-02 之前的跑法，虚拟路由跑一阵后可能吞新连接。
+  if [ "${SUITE_PROXY_TUNNEL:-1}" = "1" ] && [[ "$PROXY0" = *:* ]] && [ "$PROXY0" != ":0" ]; then
+    PROXY_TUNNEL_PORT="${PROXY0##*:}"
+    if ensure_reverse && as settings put global http_proxy "127.0.0.1:$PROXY_TUNNEL_PORT" && sleep 3 && tunnel_ok; then
+      check "上游流量改走 adb 反向转发的隧道（127.0.0.1:$PROXY_TUNNEL_PORT → 宿主机的同一个端口；原来是 $PROXY0）" true
+    else
+      PROXY_TUNNEL_PORT=""
+      as settings put global http_proxy "$PROXY0"; sleep 3
+      note "上游流量没走成隧道，沿用模拟器的全局代理" "$PROXY0——虚拟路由跑一阵后可能吞新连接，见 README"
+    fi
+  fi
   as test -f "$SHARED/$D5_PLAIN.opticon" && HAD_MIRROR_PLAIN=1
   as test -f "$SHARED/$D5_CUSTOM.opticon" && HAD_MIRROR_CUSTOM=1
   MASTER0=$(shared_flag master_switch.opticon)
@@ -1596,7 +1697,11 @@ setup() {
   adb -s "$S" logcat -c -b all   # 从干净的状态开始记（崩溃总闸只看本次运行期间）
   note "环境：被测包" "$(as dumpsys package "$PKG" | tr -d '\r' | grep -m1 -E 'versionName' | tr -s ' ' | sed 's/^ //') / $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null)"
   note "环境：设备" "$AVD_NAME（$S）Android $(as getprop ro.build.version.release | tr -d '\r') / API $(as getprop ro.build.version.sdk | tr -d '\r')，密度 $DENSITY px/dp"
-  note "环境：测试源" "http://127.0.0.1:$PORT/（用到本机源的场景走 adb 反向转发、临时去掉全局代理；其余经模拟器的全局代理）"
+  if [ -n "$PROXY_TUNNEL_PORT" ]; then
+    note "环境：测试源与上游" "http://127.0.0.1:$PORT/（用到本机源的场景走 adb 反向转发、临时去掉全局代理）；其余经 adb 反向转发的隧道 127.0.0.1:$PROXY_TUNNEL_PORT 走宿主机的代理（模拟器原来的全局代理是 $PROXY0）"
+  else
+    note "环境：测试源" "http://127.0.0.1:$PORT/（用到本机源的场景走 adb 反向转发、临时去掉全局代理；其余经模拟器的全局代理 $PROXY0）"
+  fi
   if [ -n "$PICP_HASH0" ]; then
     su_ "cd $P/files && tar -cf /data/local/tmp/opticon-suite-picp.tar picp"
     check "已备份图标库（内容哈希 $PICP_HASH0）" as test -s /data/local/tmp/opticon-suite-picp.tar
@@ -1621,6 +1726,7 @@ restore() {
   app_stop
   local_net_off
   picker_restore_display || RESTORE_FAILED=1
+  w_restore_packs   # d20 卸掉的多余图标包装回去（没卸过就不做）
   if [ -s "$OUT/backup/optcon_prefs.xml" ]; then
     prefs_inject "$OUT/backup/optcon_prefs.xml" || { check "还原：偏好文件" false; RESTORE_FAILED=1; }
     check_eq "还原：偏好文件与备份逐字节一致" "$(prefs_cat | sha256sum | cut -c1-64)" "$(tr -d '\r' < "$OUT/backup/optcon_prefs.xml" | sha256sum | cut -c1-64)" || RESTORE_FAILED=1
@@ -1631,12 +1737,13 @@ restore() {
   [ -n "$IME0" ] && { [ "$IME0" = "null" ] && as settings delete secure show_ime_with_hard_keyboard || as settings put secure show_ime_with_hard_keyboard "$IME0"; }
   [ -n "$COOLDOWN0" ] && as settings put global notification_cooldown_enabled "$COOLDOWN0"
   [ "$NOTIF_GRANTED0" = "0" ] && as pm revoke "$PKG" android.permission.POST_NOTIFICATIONS
-  # d13 临时去掉过模拟器的全局代理：没改回来就改回来
-  if [ -n "${PROXY0:-}" ]; then
-    [ "$(as settings get global http_proxy | tr -d '\r')" = "$PROXY0" ] || as settings put global http_proxy "$PROXY0"
-    check_eq "还原：模拟器的全局代理" "$(as settings get global http_proxy | tr -d '\r')" "$PROXY0" || RESTORE_FAILED=1
+  # 开跑前的全局代理（PROXY_ORIGIN0）：准备阶段可能把它指到了隧道上，d13 / 本机源直连也临时改过——没改回来就改回来
+  if [ -n "${PROXY_ORIGIN0:-}" ]; then
+    [ "$(as settings get global http_proxy | tr -d '\r')" = "$PROXY_ORIGIN0" ] || as settings put global http_proxy "$PROXY_ORIGIN0"
+    check_eq "还原：模拟器的全局代理" "$(as settings get global http_proxy | tr -d '\r')" "$PROXY_ORIGIN0" || RESTORE_FAILED=1
   fi
   adb -s "$S" reverse --remove "tcp:$PORT" >/dev/null 2>&1   # 本机源直连用的反向转发，用完撤掉
+  if [ -n "${PROXY_TUNNEL_PORT:-}" ]; then adb -s "$S" reverse --remove "tcp:$PROXY_TUNNEL_PORT" >/dev/null 2>&1; fi   # 上游隧道的也是
   echo good > "$DIR/payloads/mode.txt"
   clear_notifications
   if as test -d "$SHARED.removed"; then    # d9 中途失败时的兜底：目录被移走了就放回去
@@ -1687,9 +1794,10 @@ on_exit() { [ "${CLEANED:-0}" = "1" ] || restore; }
 finish() { restore; [ "$(fails)" -eq 0 ] && [ "$RESTORE_FAILED" = "0" ]; }
 
 report() {
-  # 崩溃总闸：任何场景里被测应用或系统界面崩过，整份报告都不算通过
-  check "全程被测应用没有崩溃" not crash_of "$PKG"
-  check "全程系统界面没有崩溃" not crash_of com.android.systemui
+  # 崩溃总闸：任何场景里被测应用或系统界面崩过，整份报告都不算通过——Java 崩溃和原生崩溃都算，按包归属、分类
+  # （进程刚起时 ART 插件线程的系统级崩溃记备注、不判红；见 lib.sh 的「崩溃的分类」）
+  crash_gate "被测应用" "$PKG" app
+  crash_gate "系统界面" com.android.systemui systemui
   # ANR 总闸：运行期间被测应用被系统判过「没有响应」的，把 traces 拉下来分类——栈里有应用代码的（或分不了类的）
   # 才判红；只在模拟器的渲染层里卡住的记成环境卡顿，写进备注（见 lib.sh 的「ANR 的分类」）
   anr_pull_traces
@@ -1739,7 +1847,7 @@ want() {  # 场景是否要跑
 CLEANED=0
 if ! setup; then log "准备阶段失败，终止"; trap on_exit EXIT; restore; exit 1; fi
 trap on_exit EXIT
-for s in d1 d2 d3 d4 d5 d6 d6b d7 d8 d9 d10 d10b d11 d12 d13 d14 d15 d16 d17 d18 d19 d20 d21 d22 d23 d24 d25 d26 d27 d28 d29 d30; do
+for s in d1 d2 d3 d4 d5 d6 d6b d7 d8 d9 d10 d10b d11 d12 d13 d14 d15 d16 d17 d18 d19 d20 d21 d22 d23 d24 d25 d26 d27 d28 d29 d30 d31; do
   want "$s" || continue
   if [ "$DEVICE_DEAD" = "1" ]; then log "设备已经不接收点击，$s 不跑了"; continue; fi
   h=$(host_load); r="${h#*,}"
@@ -1756,6 +1864,7 @@ for s in d1 d2 d3 d4 d5 d6 d6b d7 d8 d9 d10 d10b d11 d12 d13 d14 d15 d16 d17 d18
     log "设备不接收点击，终止。看报告目录 diag-before-$s/ 里的现场"
     break
   fi
+  ensure_reverse >/dev/null 2>&1 || true   # 设备重启会清掉反向转发（本机源的、上游隧道的）：每个场景之前补一次，补不上由用到它的场景自己报
   log "──── $s ────"
   require_avd
   SCENARIO_DONE=0

@@ -88,7 +88,25 @@ no_node() { not node_xy "$1"; }
 # 模拟器网络）；期间先去掉全局代理，否则请求仍会被送进代理。这些场景不需要外网；收尾时把代理写回原值。
 LOCAL_NET_ON=0
 LOCAL_PROXY0=""
-ensure_reverse() { adb -s "$S" reverse "tcp:$PORT" "tcp:$PORT" >/dev/null 2>&1 && adb -s "$S" reverse --list 2>/dev/null | tr -d '\r' | grep -q "tcp:$PORT"; }
+# 上游流量的隧道（2027-01-02 起套件默认开）：模拟器的虚拟路由开机一段时间后不再为新建的 TCP 连接建宿主侧套接字
+# （批 3、批 4 各两次实证，都是「还原到真实上游」先挂；宿主机上 curl 走同一个代理是通的，冷启即愈）。准备阶段把虚拟机里的
+# 全局代理指到 127.0.0.1:$PROXY_TUNNEL_PORT，由 adb reverse 转到宿主机的同一个端口——adb 自己的通道不经过虚拟路由。
+# 设备重启会清掉反向转发：每个场景之前、d6b 开机之后都补一次（ensure_reverse 两份转发一起管）。SUITE_PROXY_TUNNEL=0 关掉。
+PROXY_TUNNEL_PORT=""
+ensure_reverse() {   # 两份反向转发都在：本机源的 tcp:$PORT，以及上游隧道的 tcp:$PROXY_TUNNEL_PORT（启用时）
+  adb -s "$S" reverse "tcp:$PORT" "tcp:$PORT" >/dev/null 2>&1 && adb -s "$S" reverse --list 2>/dev/null | tr -d '\r' | grep -q "tcp:$PORT" || return 1
+  if [ -n "${PROXY_TUNNEL_PORT:-}" ]; then
+    adb -s "$S" reverse "tcp:$PROXY_TUNNEL_PORT" "tcp:$PROXY_TUNNEL_PORT" >/dev/null 2>&1 && adb -s "$S" reverse --list 2>/dev/null | tr -d '\r' | grep -q "tcp:$PROXY_TUNNEL_PORT" || return 1
+  fi
+  return 0
+}
+tunnel_ok() {       # 从虚拟机里经隧道向宿主机的代理发一个 CONNECT，要回 200（toybox 的 nc 读要靠 -W，标准输入还得撑住几秒）
+  local r
+  r=$(as "(printf 'CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n'; sleep 3) | nc -W 3 127.0.0.1 $PROXY_TUNNEL_PORT 2>/dev/null | head -c 40" 2>/dev/null | tr -d '\r')
+  case "$r" in *"200 Connection established"*) return 0;; esac
+  log "隧道的探测没有应答：『$r』"
+  return 1
+}
 local_net_on() {   # 进入「本机源直连」：反向转发 + 去掉全局代理（原值记在 LOCAL_PROXY0）。已经在里面就什么都不做
   [ "$LOCAL_NET_ON" = "1" ] && return 0
   ensure_reverse || { log "adb reverse 没设上（tcp:$PORT）"; return 1; }
@@ -551,8 +569,28 @@ clear_logs() {
     timeout 30 adb -s "$S" logcat -c -b all
 }
 keep_crashes()  { timeout 30 adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r' >> "$OUT/crashes.log"; }
-crash_of() {     # crash_of 包名：运行期间这个进程崩过
-    { timeout 30 adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r'; cat "$OUT/crashes.log" 2>/dev/null; } | grep -q "Process: $1,"
+# 崩溃的分类（2027-01-02 之前 crash_of 只认 Java 崩溃的「Process: 包名,」，原生崩溃的身份在 Cmdline / 「>>> 包名 <<<」/ 线程名里：
+# 批 4 第 4 轮整跑 494 / 0、总闸写着「全程被测应用没有崩溃」，报告目录的 crashes.log 里却有被测进程的一条 SIGSEGV。
+# 现在崩溃缓冲区加留底交给 crashclass.py 按包归属后分类：java / native（带应用帧，或进程已存活超过 2 秒）/ unknown 都判红；
+# startup = 进程刚起、出错线程的栈只在 ART 与它的插件库里（这台模拟器镜像的启动竞争，批 3、批 4 各一次）记备注、不判红。
+# 分类规则与归属方法写在脚本自己的说明里，夹具是那两次真实的崩溃日志（scripts/tests/test_crashclass.py）。
+crash_class() {  # crash_class 包名 输出文件：分类落盘；退出码 0 = 没有要判红的，1 = 有，别的 = 脚本自己出错（调用方按「有」处理）
+  local rc=0
+  { timeout 30 adb -s "$S" logcat -d -b crash 2>/dev/null | tr -d '\r'; cat "$OUT/crashes.log" 2>/dev/null; } \
+    | python "$DIR/crashclass.py" "$1" > "$2" 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || return "$rc"
+}
+crash_gate() {   # crash_gate 称呼 包名 标签：报告末尾的崩溃总闸（全程<称呼>没有崩溃）
+  local f="$OUT/crash-class-$3.txt" rc=0
+  crash_class "$2" "$f" || rc=$?
+  if [ "$rc" -gt 1 ]; then check "全程$1没有崩溃（崩溃分类脚本出错，按不通过处理）" false; return 0; fi
+  if ! grep -q "^attributed=[1-9]" "$f"; then check "全程$1没有崩溃" true; return 0; fi
+  note "运行期间$1进程的崩溃（按 crashclass.py 分类）" "$(grep -v '^attributed=' "$f" | tr '\n' ';' | cut -c1-700)"
+  if [ "$rc" -eq 0 ]; then
+    check "全程$1没有崩溃（进程刚起时 ART 插件线程的系统级崩溃记在备注里，不算应用的崩溃）" true
+  else
+    check "全程$1没有崩溃" false
+  fi
 }
 anr_of() {       # anr_of 包名：运行期间这个进程被系统判过「没有响应」
     { timeout 30 adb -s "$S" logcat -d -b events 2>/dev/null | tr -d '\r'; cat "$OUT/anrs.log" 2>/dev/null; } | grep -- "am_anr" | grep -q ",$1,"
